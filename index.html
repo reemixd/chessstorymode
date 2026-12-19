@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chess Story Mode</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%99%9E%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="layout">
+    <section class="left">
+      <div class="stage" id="stage" data-mode="map">
+
+        <!-- chapter map: shown between battles -->
+        <div id="map-view">
+          <h2 class="map-title" id="map-title"></h2>
+          <div id="map"></div>
+        </div>
+
+        <!-- board: shown during a battle (or as a read-only preview) -->
+        <div id="board-view">
+          <div class="board-column">
+            <div class="player-bar" id="top-bar">
+              <div class="avatar" id="top-avatar"></div>
+              <div class="bar-text"><span class="bar-name" id="top-name"></span><span class="bar-elo" id="top-elo"></span></div>
+              <span class="dot" id="top-dot"></span>
+            </div>
+            <div id="board" aria-label="Chess board"></div>
+            <div class="player-bar" id="bottom-bar">
+              <div class="avatar" id="bottom-avatar"></div>
+              <div class="bar-text"><span class="bar-name" id="bottom-name"></span><span class="bar-elo" id="bottom-elo"></span></div>
+              <span class="dot" id="bottom-dot"></span>
+            </div>
+          </div>
+        </div>
+
+        <button id="btn-viewboard" class="side-tab" hidden></button>
+      </div>
+    </section>
+
+    <aside class="right">
+      <header class="log-head">
+        <h1>Chess Story Mode</h1>
+        <div class="tools">
+          <button id="btn-flip" title="Flip board">&#8645; Flip</button>
+          <button id="btn-restart" title="Restart this battle">&#8634; Restart</button>
+        </div>
+      </header>
+      <div id="log" aria-live="polite"></div>
+    </aside>
+  </main>
+
+  <script src="engine.js"></script>
+  <script src="ai.js"></script>
+  <script src="story.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
