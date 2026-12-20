@@ -1,4 +1,4 @@
-/* main.js - board UI, map, game flow and story runner. */
+/* main.js - board UI, map, game flow, story runner, settings. */
 (() => {
   'use strict';
 
@@ -11,34 +11,52 @@
     aiDelayMs: 450,           // pause before the opponent moves
     moveAnimMs: 160,
     logAnchor: 0.55,          // where the newest line sits in the log: 0 = top, 0.5 = centre, 1 = bottom
+    typeMs: 26,               // typing speed of story text (ms per character); 0 = instant
+    fogAhead: 2,              // map nodes this many steps ahead of the player are covered in fog
+    bigSwing: 5,              // material swing (in pawns) that counts as "winning/losing by a lot"
   };
 
   const UI = Object.assign({
-    mapTitle: 'Kingdom Map', mapNext: 'Up next', startBattle: 'Start battle',
+    mapTitle: 'Kingdom Map', mapNext: 'Up next', mapBoss: 'Boss', startBattle: 'Start battle',
     tryAgain: 'Try again', viewBoard: 'View current board', backToMap: 'Back to map',
+    nameOk: 'OK', rematch: 'Rematch', rematchWon: 'Rematch won!',
   }, STORY.ui);
 
   const $ = id => document.getElementById(id);
-  const stageEl = $('stage'), mapEl = $('map'), mapViewEl = $('map-view');
+  const stageEl = $('stage'), mapEl = $('map');
   const boardEl = $('board'), logEl = $('log'), tabEl = $('btn-viewboard');
   const PLAYER = STORY.player.color;
+  const chapters = STORY.chapters;
   const GLYPH = { k: '\u265A', q: '\u265B', r: '\u265C', b: '\u265D', n: '\u265E', p: '\u265F' };
   const CODES = ['w', 'b'].flatMap(c => ['k', 'q', 'r', 'b', 'n', 'p'].map(t => c + t));
+  const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+  const SORT = { q: 0, r: 1, b: 2, n: 3, p: 4, k: 5 };
   const useGlyph = {};            // piece codes whose image failed to load -> draw a text glyph
   const avatarOK = {};            // avatar files that loaded
   const pieceEls = new Map();     // square -> element, rebuilt every render
   const flags = { ...STORY.flags };
+  const playerState = { image: STORY.player.image, color: '#81b64c' };
 
   let game = null;
   let flipped = PLAYER === 'b';
   let drag = null;
   let promoOpen = false;
   let mode = 'map';               // 'map' | 'board' | 'preview'
+  let cleared = 0;                // chapters 0..cleared-1 are finished
+  let mapWait = null;             // set while the player is expected to click a map node
+  let moveLine = null;            // the log line currently collecting "1. e4  e5"
+  let engineWarned = false;
+  let endingShown = false;
+  const seenIntro = new Set();
 
   const fill = t => String(t).replace(/\{(\w+)\}/g, (m, k) => (flags[k] !== undefined ? flags[k] : m));
   const pick = a => a[Math.floor(Math.random() * a.length)];
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const speaker = name => (STORY.speakers && STORY.speakers[name]) || {};
+  const isEvent = ch => ch.type === 'event';
+  const nodeName = ch => (isEvent(ch) ? ch.name : ch.opponent.name);
+
+  Sound.configure({ assetPath: CONFIG.assetPath, files: STORY.audio || {} });
 
   // ------------------------------------------------------------------ assets
   function preloadAssets() {
@@ -52,10 +70,13 @@
       img.src = url;
     }));
 
-    const avatarFiles = new Set();
-    Object.values(STORY.speakers || {}).forEach(s => s.image && avatarFiles.add(s.image));
-    if (STORY.player.image) avatarFiles.add(STORY.player.image);
-    for (const f of avatarFiles) {
+    const files = new Set();
+    Object.values(STORY.speakers || {}).forEach(s => s.image && files.add(s.image));
+    if (STORY.player.image) files.add(STORY.player.image);
+    (STORY.player.avatars || []).forEach(a => files.add(typeof a === 'string' ? a : a.image));
+    chapters.forEach(ch => isEvent(ch) && ch.image && files.add(ch.image));
+    for (const f of files) {
+      if (!f) continue;
       jobs.push(new Promise(resolve => {
         const img = new Image();
         img.onload = () => { avatarOK[f] = true; resolve(); };
@@ -96,7 +117,14 @@
     return el;
   }
   const makeAvatar = (name, info) => setAvatar(document.createElement('div'), name, info);
-  const playerInfo = () => ({ image: STORY.player.image, elo: STORY.player.elo, color: '#81b64c' });
+  const playerInfo = () => ({ image: playerState.image, color: playerState.color, elo: STORY.player.elo });
+  const playerName = () => fill(STORY.player.name);
+  function unknownAvatar() {
+    const el = document.createElement('div');
+    el.className = 'avatar unknown';
+    el.textContent = '?';
+    return el;
+  }
 
   // ------------------------------------------------------------------ log
   function addLine(cls) {
@@ -113,17 +141,42 @@
     logEl.scrollTo({ top, behavior: 'smooth' });
   }
 
-  function logNarration(t) {
+  /** Types `text` into `el` with Undertale-style blips. Click the log to finish instantly. */
+  async function typeText(el, text, voice, onStart) {
+    const full = fill(text);
+    const shown = document.createElement('span'), rest = document.createElement('span');
+    rest.style.visibility = 'hidden'; // keeps the final size so the bubble never jumps around
+    rest.textContent = full;
+    el.append(shown, rest);
+    if (onStart) onStart();
+    if (!CONFIG.typeMs) { shown.textContent = full; rest.remove(); return; }
+
+    let skip = false;
+    const onClick = () => { skip = true; };
+    logEl.addEventListener('click', onClick);
+    let spoken = 0;
+    for (let n = 1; n <= full.length && !skip; n++) {
+      shown.textContent = full.slice(0, n);
+      rest.textContent = full.slice(n);
+      const ch = full[n - 1];
+      if (ch !== ' ' && /[\p{L}\p{N}]/u.test(ch) && spoken++ % 2 === 0) Sound.blip(voice);
+      await sleep(/[.!?]/.test(ch) ? CONFIG.typeMs * 6 : /[,;:]/.test(ch) ? CONFIG.typeMs * 3 : CONFIG.typeMs);
+    }
+    shown.textContent = full;
+    rest.remove();
+    logEl.removeEventListener('click', onClick);
+  }
+
+  async function logNarration(t) {
     const d = addLine('narration');
-    d.textContent = fill(t);
-    anchorTo(d);
+    await typeText(d, t, { pitch: 115, wave: 'triangle', vol: 0.45 }, () => anchorTo(d));
   }
   function logSystem(t) {
     const d = addLine('system');
     d.textContent = fill(t);
     anchorTo(d);
   }
-  function logSay(who, text) {
+  async function logSay(who, text) {
     const sp = speaker(who);
     const d = addLine('say');
     d.style.setProperty('--c', sp.color || '#6b6860');
@@ -133,11 +186,12 @@
     n.className = 'who';
     n.textContent = fill(who);
     const t = document.createElement('span');
-    t.textContent = fill(text);
     bubble.append(n, t);
     d.append(makeAvatar(who, sp), bubble);
-    anchorTo(d);
+    const voice = sp.voice || (fill(who) === playerName() ? STORY.player.voice : null) || { pitch: 200, wave: 'square' };
+    await typeText(t, text, voice, () => anchorTo(d));
   }
+  /** The player's side of the conversation: option = { label, image? } */
   function logYou(option) {
     const d = addLine('you');
     const bubble = document.createElement('div');
@@ -152,14 +206,29 @@
     } else {
       bubble.textContent = fill(option.label);
     }
-    d.appendChild(bubble);
-    if (STORY.player.image) d.appendChild(makeAvatar(STORY.player.name, playerInfo()));
+    d.append(bubble, makeAvatar(playerName(), playerInfo()));
     anchorTo(d);
   }
-  function logMove(num, san, color) {
+
+  /** White and Black's move share one line: "1. e4   e5". */
+  function logMove(fullmove, mover, san) {
+    const part = (color, text) => {
+      const sp = document.createElement('span');
+      sp.className = 'mv';
+      const dot = document.createElement('i');
+      dot.className = 'mv-dot ' + color;
+      sp.append(dot, document.createTextNode(text));
+      return sp;
+    };
+    if (mover === 'b' && moveLine && moveLine.el === logEl.lastElementChild && moveLine.num === fullmove && !moveLine.black) {
+      moveLine.el.appendChild(part('b', san));
+      moveLine.black = true;
+      anchorTo(moveLine.el);
+      return;
+    }
     const d = addLine('move');
-    d.innerHTML = `<span class="mv-dot ${color}"></span><span></span>`;
-    d.lastChild.textContent = `${num} ${san}`;
+    d.appendChild(part(mover, mover === 'w' ? `${fullmove}. ${san}` : `${fullmove}\u2026 ${san}`));
+    moveLine = { el: d, num: fullmove, black: mover === 'b' };
     anchorTo(d);
   }
 
@@ -238,20 +307,39 @@
     }
   }
 
-  /** Avatar, name and rating above and below the board. */
+  /** Material on the board: { w, b } in pawns. */
+  function material(board) {
+    const m = { w: 0, b: 0 };
+    for (const p of board) if (p) m[p[0]] += VAL[p[1]];
+    return m;
+  }
+
+  /** Avatar, name, rating, captured pieces and "+3" advantage above and below the board. */
   function updateBars() {
     if (!game) return;
     const opp = game.chapter.opponent;
     const sides = {
-      [PLAYER]: { name: fill(STORY.player.name), ...playerInfo() },
+      [PLAYER]: { name: playerName(), ...playerInfo() },
       [Chess.other(PLAYER)]: { name: opp.name, ...speaker(opp.name) },
     };
+    const m = material(game.state.board);
     for (const [pos, side] of [['top', flipped ? 'w' : 'b'], ['bottom', flipped ? 'b' : 'w']]) {
       const s = sides[side];
       setAvatar($(pos + '-avatar'), s.name, s);
       $(pos + '-name').textContent = s.name;
       $(pos + '-elo').textContent = s.elo != null ? `(${s.elo})` : '';
       $(pos + '-dot').className = 'dot ' + side;
+
+      const cap = $(pos + '-cap');
+      cap.replaceChildren();
+      [...game.captured[side]].sort((a, b) => SORT[a[1]] - SORT[b[1]]).forEach(code => cap.appendChild(pieceDiv(code, 'mini')));
+      const adv = side === 'w' ? m.w - m.b : m.b - m.w;
+      if (adv > 0) {
+        const a = document.createElement('span');
+        a.className = 'adv';
+        a.textContent = '+' + adv;
+        cap.appendChild(a);
+      }
     }
   }
 
@@ -264,74 +352,131 @@
     if (m === 'map') focusMap();
   }
 
+  // after the keyboard closes on phones, make sure the page isn't left panned
+  const unpan = () => { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; };
+  window.addEventListener('resize', unpan); document.addEventListener('focusout', () => setTimeout(unpan, 60));
+
   tabEl.onclick = () => setMode(mode === 'map' ? 'preview' : 'map');
 
   function focusMap() {
     const cur = mapEl.querySelector('.current') || mapEl.querySelector('.map-node:last-child');
-    if (cur) cur.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (cur) { // scroll only the map itself, never the whole page
+      const host = mapEl.parentElement, r = cur.getBoundingClientRect(), h = host.getBoundingClientRect();
+      host.scrollTo({ left: host.scrollLeft + r.left - h.left - h.width / 2 + r.width / 2, top: host.scrollTop + r.top - h.top - h.height / 2 + r.height / 2, behavior: 'smooth' });
+    }
   }
 
-  /** `done` = how many chapters are finished (that node is "current"). `justDone` gets a little pop. */
-  function renderMap(done, justDone = -1) {
-    const list = STORY.chapters, n = list.length;
-    const STEP = 150, TOP = 80, H = TOP + (n - 1) * STEP + 90;
-    const xs = list.map((_, i) => 200 + Math.sin(i * 1.3) * 100);   // 0..400 wide
-    const ys = list.map((_, i) => TOP + i * STEP);
+  // ---- map: starts bottom-left, climbs to the top-right
+  function mapLayout() {
+    const n = chapters.length, DX = 120, DY = 105, PX = 90, PY = 120;
+    const W = PX * 2 + Math.max(0, n - 1) * DX, H = PY * 2 + Math.max(0, n - 1) * DY;
+    const pts = chapters.map((_, i) => ({ x: PX + i * DX, y: H - PY - i * DY + Math.sin(i * 1.9) * 26 }));
+    return { W, H, pts, DX };
+  }
+  /** Far-ahead nodes and boss nodes hide in fog until they are next in line. */
+  const isFogged = (i, c) => i > c && (i - c >= CONFIG.fogAhead || !!chapters[i].boss);
+
+  /** `prev` = how many chapters were cleared before the last change (so fog that just lifted can animate). */
+  function renderMap(prev = cleared, justDone = -1) {
+    const { W, H, pts, DX } = mapLayout();
+    mapEl.style.width = W + 'px';
+    mapEl.style.height = H + 'px';
 
     let paths = '';
-    for (let i = 0; i < n - 1; i++) {
-      const m = STEP / 2;
-      paths += `<path class="map-path ${i < done ? 'done' : ''}" d="M${xs[i]} ${ys[i]} C${xs[i]} ${ys[i] + m}, ${xs[i + 1]} ${ys[i + 1] - m}, ${xs[i + 1]} ${ys[i + 1]}"/>`;
+    for (let i = 0; i < chapters.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1], k = DX * 0.55;
+      const cls = i < cleared ? 'done' : isFogged(i + 1, cleared) ? 'fogged' : '';
+      paths += `<path class="map-path ${cls}" d="M${a.x} ${a.y} C${a.x + k} ${a.y}, ${b.x - k} ${b.y}, ${b.x} ${b.y}"/>`;
     }
-    mapEl.style.height = H + 'px';
-    mapEl.innerHTML = `<svg viewBox="0 0 400 ${H}" preserveAspectRatio="none">${paths}</svg>`;
+    mapEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}">${paths}</svg>`;
 
-    list.forEach((ch, i) => {
-      const sp = speaker(ch.opponent.name);
-      const state = i < done ? 'done' : i === done ? 'current' : 'locked';
+    chapters.forEach((ch, i) => {
+      const ev = isEvent(ch);
+      const info = ev ? { image: ch.image, color: ch.color || '#8aa4c8' } : speaker(ch.opponent.name);
+      const state = i < cleared ? 'done' : i === cleared ? 'current' : 'locked';
+      const fogNow = isFogged(i, cleared), fogLifting = isFogged(i, prev) && !fogNow;
+      const clickable = state === 'current' || (state === 'done' && !ev);
+
       const node = document.createElement('div');
-      node.className = `map-node ${state}${i === justDone ? ' pop' : ''}`;
-      node.style.left = xs[i] / 4 + '%';
-      node.style.top = ys[i] + 'px';
+      node.className = ['map-node', state, ev ? 'event' : 'battle', ch.boss ? 'boss' : '', fogNow ? 'fogged' : '',
+        clickable ? 'clickable' : '', i === justDone ? 'pop' : ''].join(' ').replace(/\s+/g, ' ').trim();
+      node.dataset.i = i;
+      node.style.left = pts[i].x + 'px';
+      node.style.top = pts[i].y + 'px';
 
       const circle = document.createElement('div');
       circle.className = 'node-circle';
-      circle.appendChild(makeAvatar(ch.opponent.name, sp));
+      circle.appendChild(fogNow ? unknownAvatar() : makeAvatar(nodeName(ch), info));
       if (state === 'done') {
         const badge = document.createElement('span');
         badge.className = 'node-badge';
         badge.textContent = '\u2713';
         circle.appendChild(badge);
       }
+
       const label = document.createElement('div');
       label.className = 'node-label';
-      label.textContent = ch.opponent.name;
-      if (sp.elo != null) {
+      label.textContent = fogNow ? '???' : nodeName(ch);
+      if (!fogNow && !ev && info.elo != null) {
         const e = document.createElement('span');
-        e.textContent = ` (${sp.elo})`;
+        e.textContent = ` (${info.elo})`;
         label.appendChild(e);
       }
       node.append(circle, label);
-      if (state === 'current') {
+
+      if (state === 'current' || (ch.boss && !fogNow && state !== 'done')) {
         const tag = document.createElement('div');
         tag.className = 'node-tag';
-        tag.textContent = UI.mapNext;
+        tag.textContent = ch.boss ? UI.mapBoss : UI.mapNext;
         node.appendChild(tag);
       }
+      if (state === 'done' && !ev) {
+        const hint = document.createElement('div');
+        hint.className = 'node-hint';
+        hint.textContent = UI.rematch;
+        node.appendChild(hint);
+      }
+      if (fogNow || fogLifting) {
+        const fog = document.createElement('div');
+        fog.className = 'fog' + (fogLifting ? ' lifting' : '');
+        fog.innerHTML = '<i></i><i></i><i></i><i></i>';
+        node.appendChild(fog);
+      }
       mapEl.appendChild(node);
+    });
+  }
+
+  mapEl.addEventListener('click', e => {
+    const node = e.target.closest('.map-node');
+    if (!node || !mapWait) return;
+    if (node.classList.contains('clickable')) { mapWait(Number(node.dataset.i)); return; }
+    node.classList.remove('shake');
+    void node.offsetWidth; // restart the animation
+    node.classList.add('shake');
+  });
+
+  /** Resolves with the index of the node the player clicks. */
+  function pickNode() {
+    return new Promise(resolve => {
+      mapEl.classList.add('active');
+      mapWait = i => { mapWait = null; mapEl.classList.remove('active'); resolve(i); };
     });
   }
 
   // ------------------------------------------------------------------ game state
   function initGame(chapter) {
     const state = Chess.fromFEN(chapter.fen || Chess.START_FEN);
+    const m = material(state.board);
     game = {
       chapter, state,
       legal: Chess.legalMoves(state),
       active: false, over: false,
       lastMove: null, selected: null, targets: new Map(),
       reps: new Map([[Chess.positionKey(state), 1]]),
-      ply: 0, lastQuip: -99, resolve: null,
+      captured: { w: [], b: [] },
+      baseDiff: PLAYER === 'w' ? m.b - m.w : m.w - m.b, // opponent's material lead at the start (negative = player has extras)
+      ply: 0, lastQuip: 0, idleAfter: 4, mood: null, lastPlayer: { capture: false, check: false },
+      resolve: null,
     };
     drag = null;
     render();
@@ -452,12 +597,12 @@
     const g = game;
     const s = g.state, mover = s.turn;
     const san = Chess.san(s, move);
-    const num = `${s.fullmove}${mover === 'w' ? '.' : '\u2026'}`;
 
     g.state = Chess.apply(s, move);
     g.legal = Chess.legalMoves(g.state);
     g.lastMove = move;
     g.ply++;
+    if (move.captured) g.captured[mover].push(move.captured);
     deselect();
 
     const anims = [];
@@ -467,17 +612,20 @@
       if (move.flag === 'castleQ') anims.push({ from: move.to - 2, to: move.to + 1 });
     }
     render(anims);
-    logMove(num, san, mover);
+    updateBars();
+    logMove(s.fullmove, mover, san);
 
     const key = Chess.positionKey(g.state);
     g.reps.set(key, (g.reps.get(key) || 0) + 1);
     let st = Chess.status(g.state, g.legal);
     if (!st.over && g.reps.get(key) >= 3) st = { over: true, result: 'repetition', check: st.check };
+
+    if (st.check && !st.over) Sound.sfx('check');
+    else Sound.sfx(move.captured ? 'capture' : 'move');
     if (st.over) { endGame(st); return; }
 
-    const side = mover === PLAYER ? 'player' : 'opponent';
-    if (st.check) maybeQuip(side + 'Check');
-    else if (move.captured) maybeQuip(side + 'Capture');
+    if (mover === PLAYER) g.lastPlayer = { capture: !!move.captured, check: st.check };
+    else react(g, move, st);
 
     if (g.state.turn !== PLAYER) scheduleAI();
   }
@@ -488,16 +636,54 @@
       if (game !== g || g.over) return;
       const move = await ChessAI.chooseMove(g.state, g.chapter.opponent);
       if (game !== g || g.over) return;
+      if (!ChessAI.available && !engineWarned) {
+        engineWarned = true;
+        logSystem('Heads up: the chess engine could not start (is the page opened straight from a file?). Opponents are playing random moves. Use a web server or GitHub Pages.');
+      }
       commitMove(move, true);
     }, CONFIG.aiDelayMs);
   }
 
-  function maybeQuip(kind) {
-    const lines = game.chapter.opponent.quips && game.chapter.opponent.quips[kind];
-    if (!lines || !lines.length) return;
-    if (game.ply - game.lastQuip < 4 || Math.random() > 0.4) return;
-    game.lastQuip = game.ply;
-    logSay(game.chapter.opponent.name, pick(lines));
+  // ---- opponents talk: reactions, big swings, and small talk when it has been quiet
+  function quipsFor(opp) {
+    const d = STORY.defaultQuips || {}, o = opp.quips || {};
+    const q = {};
+    for (const k of new Set([...Object.keys(d), ...Object.keys(o)])) q[k] = o[k] && o[k].length ? o[k] : d[k] || [];
+    return q;
+  }
+
+  /** Called after each opponent move (so the move list stays tidy: both moves, then the comment). */
+  function react(g, move, st) {
+    const opp = g.chapter.opponent, q = quipsFor(opp), m = material(g.state.board);
+    const oppLead = PLAYER === 'w' ? m.b - m.w : m.w - m.b;
+    const swing = oppLead - g.baseDiff; // how far the balance has moved since the start of the game
+
+    let kind = null;
+    if (swing >= CONFIG.bigSwing && g.mood !== 'winningBig') { g.mood = 'winningBig'; kind = 'winningBig'; }
+    else if (swing <= -CONFIG.bigSwing && g.mood !== 'losingBig') { g.mood = 'losingBig'; kind = 'losingBig'; }
+    else if (Math.abs(swing) < CONFIG.bigSwing - 2) g.mood = null;
+
+    if (!kind) {
+      const events = [];
+      if (g.lastPlayer.capture) events.push('playerCapture');
+      if (g.lastPlayer.check) events.push('playerCheck');
+      if (move.captured) events.push('opponentCapture');
+      if (st.check) events.push('opponentCheck');
+      if (events.length && Math.random() < 0.5) kind = pick(events);
+    }
+
+    const since = g.ply - g.lastQuip;
+    let line = null;
+    if (kind && since >= 2) line = q[kind] && q[kind].length ? pick(q[kind]) : null;
+    else if (!kind && since >= g.idleAfter) {
+      const pool = [...(q.idle || []), ...(g.mood ? q[g.mood] || [] : [])];
+      line = pool.length ? pick(pool) : null;
+    }
+    if (line) {
+      g.lastQuip = g.ply;
+      g.idleAfter = 4 + 2 * Math.floor(Math.random() * 2); // next small talk after 2 or 3 more moves
+      logSay(opp.name, line);
+    }
   }
 
   function endGame(st) {
@@ -514,6 +700,8 @@
         repetition: 'Draw by repetition.',
       }[st.result];
     }
+    Sound.bossStop(0.4);
+    Sound.sfx(outcome === 'win' ? 'win' : outcome === 'lose' ? 'lose' : 'draw');
     logSystem(text);
     render();
     if (game.resolve) game.resolve(outcome);
@@ -527,9 +715,9 @@
       logEl.addEventListener('click', done, { once: true }); // click the log to skip the pause
     });
   }
-  const readTime = text => Math.min(2600, 700 + String(text).length * 28);
+  const afterText = text => Math.min(1500, 450 + String(text).length * 9);
 
-  /** Shows buttons in the log right under the latest text. Option: { label, image?, silent?, ... } */
+  /** Buttons on the right, under the latest text. Option: { label, image?, silent?, ... } */
   function choose(options) {
     return new Promise(resolve => {
       const box = document.createElement('div');
@@ -559,15 +747,78 @@
     });
   }
 
+  /** The player types their name. */
+  function askName() {
+    return new Promise(resolve => {
+      const form = document.createElement('form');
+      form.className = 'nameform';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 14;
+      input.placeholder = flags.name;
+      input.autocomplete = 'off';
+      input.setAttribute('aria-label', 'Your name');
+      const ok = document.createElement('button');
+      ok.className = 'choice';
+      ok.type = 'submit';
+      ok.textContent = UI.nameOk;
+      form.append(input, ok);
+      form.onsubmit = e => {
+        e.preventDefault();
+        const v = input.value.replace(/[{}]/g, '').trim().slice(0, 14) || flags.name;
+        flags.name = v;
+        form.remove();
+        logYou({ label: v });
+        updateBars();
+        resolve(v);
+      };
+      logEl.appendChild(form);
+      anchorTo(form.previousElementSibling || form, form);
+      setTimeout(() => input.focus({ preventScroll: true }), 60);
+    });
+  }
+
+  /** The player picks one of STORY.player.avatars. */
+  function pickAvatar() {
+    const list = (STORY.player.avatars || []).map(a => (typeof a === 'string' ? { image: a } : a));
+    if (!list.length) return Promise.resolve();
+    const palette = ['#d98a6c', '#8a7fd9', '#e0b24a', '#6cbf9a', '#d96c9b', '#6cb0d9'];
+    return new Promise(resolve => {
+      const box = document.createElement('div');
+      box.className = 'avatars';
+      list.forEach((a, idx) => {
+        const info = { image: a.image, color: a.color || palette[idx % palette.length] };
+        const b = document.createElement('button');
+        b.className = 'avatar-pick';
+        b.title = a.label || '';
+        b.appendChild(makeAvatar(a.label || flags.name, info));
+        if (a.label) b.appendChild(document.createTextNode(a.label));
+        b.onclick = () => {
+          playerState.image = info.image;
+          playerState.color = info.color;
+          box.remove();
+          logYou({ label: a.say || a.label || '\u2026this one!' });
+          updateBars();
+          resolve();
+        };
+        box.appendChild(b);
+      });
+      logEl.appendChild(box);
+      anchorTo(box.previousElementSibling || box, box);
+    });
+  }
+
   async function play(lines = []) {
     for (const l of lines) {
-      if (typeof l === 'string') { logNarration(l); await wait(readTime(l)); }
-      else if (l.say) { logSay(l.say, l.text); await wait(readTime(l.text)); }
+      if (typeof l === 'string') { await logNarration(l); await wait(afterText(l)); }
+      else if (l.say) { await logSay(l.say, l.text); await wait(afterText(l.text)); }
       else if (l.choose) {
         const o = await choose(l.choose);
         if (o.set) Object.assign(flags, o.set);
         await play(o.then);
       }
+      else if (l.askName) await askName();
+      else if (l.pickAvatar) await pickAvatar();
       else if (l.set) Object.assign(flags, l.set);
     }
   }
@@ -576,57 +827,126 @@
     for (;;) {
       initGame(chapter);
       game.active = true;
+      moveLine = null;
       setMode('board');
-      logSystem(`Battle: ${fill(STORY.player.name)} vs ${chapter.opponent.name}`);
+      if (chapter.boss) Sound.bossStart();
+      logSystem(`Battle: ${playerName()} vs ${chapter.opponent.name}`);
       if (game.state.turn !== PLAYER) scheduleAI();
       const outcome = await new Promise(resolve => { game.resolve = resolve; });
+      Sound.bossStop(0.4);
       if (outcome !== 'restart') return outcome;
       logSystem('Battle restarted.');
     }
   }
 
-  async function main() {
-    ChessAI.warmUp();
-    await preloadAssets();
-    $('map-title').textContent = UI.mapTitle;
-    const chapters = STORY.chapters;
-    initGame(chapters[0]);
-    renderMap(0);
-    setMode('map');
-    await play(STORY.prologue);
-
-    for (let i = 0; i < chapters.length; i++) {
-      const ch = chapters[i];
-      initGame(ch);                       // inactive board = what "View current board" shows
-      await play(ch.intro);
-      await choose([{ label: UI.startBattle, silent: true }]);
-
-      for (;;) {
-        const result = await playGame(ch);
-        if (result === 'win') break;
-        await play(result === 'draw' ? ch.draw || ch.lose : ch.lose);
-        await choose([{ label: UI.tryAgain, silent: true }]);
-      }
-      await play(ch.win);                 // the finished board stays visible while the winner's lines play
-
-      renderMap(i);                       // back to the map, then tick this chapter off
-      setMode('map');
-      await sleep(700);
-      renderMap(i + 1, i);
-      focusMap();
-      await sleep(600);
-    }
-
-    initGame(chapters[chapters.length - 1]);
-    await play(STORY.ending);
-    logSystem('The End (for now)');
+  /** First chapter at or after the player's progress that is an actual battle (what "View current board" shows). */
+  function nextBattleIndex() {
+    for (let i = cleared; i < chapters.length; i++) if (!isEvent(chapters[i])) return i;
+    for (let i = chapters.length - 1; i >= 0; i--) if (!isEvent(chapters[i])) return i;
+    return 0;
   }
 
-  // ------------------------------------------------------------------ toolbar
+  /** Mark chapter i as done and show the map (fog lifts, next node lights up). */
+  async function advance(i) {
+    const prev = cleared;
+    cleared = i + 1;
+    setMode('map');
+    renderMap(prev, i);
+    focusMap();
+    await sleep(1300);
+    if (cleared >= chapters.length && !endingShown) {
+      endingShown = true;
+      await play(STORY.ending);
+      logSystem('The End (for now) \u2014 you can still rematch anyone from the map.');
+    }
+  }
+
+  async function runNode(i) {
+    const ch = chapters[i];
+    const first = i === cleared;
+
+    if (isEvent(ch)) { await play(ch.script); await advance(i); return; }
+
+    if (first) {
+      if (!seenIntro.has(i)) { seenIntro.add(i); await play(ch.intro); }
+    } else {
+      await play(ch.rematch);
+    }
+    const go = await choose([{ label: UI.startBattle, silent: true }, { label: UI.backToMap, silent: true, back: true }]);
+    if (go.back) return;
+
+    for (;;) {
+      const result = await playGame(ch);
+      if (result === 'win') break;
+      if (first) await play(result === 'draw' ? ch.draw || ch.lose : ch.lose);
+      const again = await choose([{ label: UI.tryAgain, silent: true }, { label: UI.backToMap, silent: true, back: true }]);
+      if (again.back) return;
+    }
+    if (first) { await play(ch.win); await advance(i); }
+    else logSystem(UI.rematchWon);
+  }
+
+  async function run() {
+    renderMap();
+    setMode('map');
+    initGame(chapters[nextBattleIndex()]);
+    await play(STORY.prologue);
+    for (;;) { // the map is the hub: click a node, play it, come back
+      setMode('map');
+      initGame(chapters[nextBattleIndex()]);
+      renderMap();
+      focusMap();
+      await runNode(await pickNode());
+    }
+  }
+
+  // ------------------------------------------------------------------ settings, title screen, toolbar
+  const settingsEl = $('settings');
+  function openSettings() {
+    Sound.unlock();
+    settingsEl.querySelectorAll('input').forEach(inp => {
+      const v = Sound.settings[inp.dataset.key];
+      if (inp.type === 'checkbox') inp.checked = !!v;
+      else { inp.value = Math.round(v * 100); inp.parentElement.querySelector('output').textContent = inp.value + '%'; }
+    });
+    settingsEl.hidden = false;
+  }
+  const closeSettings = () => { settingsEl.hidden = true; };
+  settingsEl.querySelectorAll('input').forEach(inp => {
+    inp.addEventListener('input', () => {
+      const k = inp.dataset.key;
+      if (inp.type === 'checkbox') { Sound.set(k, inp.checked); return; }
+      Sound.set(k, inp.value / 100);
+      inp.parentElement.querySelector('output').textContent = inp.value + '%';
+      if (k === 'voice') Sound.blip({ pitch: 260, wave: 'square' });
+    });
+    inp.addEventListener('change', () => { if (inp.dataset.key === 'sfx') Sound.sfx('capture'); });
+  });
+  $('settings-close').onclick = closeSettings;
+  settingsEl.addEventListener('click', e => { if (e.target === settingsEl) closeSettings(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
+  $('btn-settings').onclick = openSettings;
+  $('title-settings').onclick = openSettings;
+
   $('btn-flip').onclick = () => { if (!promoOpen) { flipped = !flipped; render(); updateBars(); } };
   $('btn-restart').onclick = () => {
     if (game && game.active && !game.over && game.resolve) game.resolve('restart');
   };
 
-  main();
+  // Wire the Play button FIRST so nothing below can leave it dead.
+  let started = false;
+  let assetsReady = Promise.resolve();
+  $('title-play').onclick = async () => {
+    if (started) return;
+    started = true;
+    try { Sound.unlock(); } catch (e) { console.warn('audio unavailable', e); } // browsers only allow sound after a click
+    // never wait more than 4 s for pictures (a stuck image must not block the game)
+    await Promise.race([assetsReady, new Promise(r => setTimeout(r, 4000))]);
+    $('title').hidden = true;
+    run();
+  };
+  try { $('map-title').textContent = UI.mapTitle; } catch (e) { console.warn(e); }
+  try { ChessAI.warmUp(); } catch (e) { console.warn('engine warm-up failed', e); }
+  try { assetsReady = preloadAssets(); } catch (e) { console.warn(e); }
+  window.__csmReady = true;
 })();

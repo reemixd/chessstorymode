@@ -18,10 +18,18 @@ Push this whole folder to a repo, then Settings -> Pages -> Deploy from branch -
 All paths are relative, so it works under `username.github.io/repo-name/`.
 
 ## How the game flows
-Map (story text plays on the right) -> **Start battle** -> board -> win -> back to the map, the chapter
-gets a tick and the next node becomes "Up next". On a loss you get a "Try again" button.
-While you are on the map, the green tab on the left edge (**View current board**) shows the army you will
-take into the next battle (read-only). Press it again (**Back to map**) to return.
+Title screen (Play / Settings) -> the Great Sage asks your **name** and you pick a **picture** (answers appear
+on the right as green bubbles) -> the **map**. Click the glowing node to continue. Battle nodes open a board;
+**event nodes** (e.g. Mushroom Forest) are text scenes with choices. Winning a battle ticks the node and
+the next one becomes "Up next". Lose and you get "Try again".
+
+Map details: the path climbs from bottom-left to top-right. Nodes 2+ ahead of you (`fogAhead` in `CONFIG`)
+are hidden in fog, and **boss nodes stay fogged until they are next in line**. Click any finished battle
+to **rematch** it (no progress changes). The green side tab (**View current board**) shows the army you take
+into the next battle.
+
+Move list: white and black share one line (`1. e4  e5`). If a character speaks between the two moves the
+black move starts a new line.
 
 ## Files
 | File | What it does |
@@ -30,6 +38,7 @@ take into the next battle (read-only). Press it again (**Back to map**) to retur
 | `main.js` | Map, board, dots, drag/click input, promotion picker, log, story runner. `CONFIG` at the top has the tweakable numbers. |
 | `engine.js` | Chess rules only (legal moves, castling, en passant, promotion, check/mate, notation) |
 | `ai.js` | Talks to Stockfish. Opponent strength is set per chapter in `story.js` |
+| `audio.js` | All sound: speaking blips, move/capture/check sounds, ambient, boss music, checkmate fanfare, volume settings |
 | `stockfish/` | Stockfish 19 lite (single-threaded WASM, GPL-3, see LICENSE-GPL3.txt) |
 | `style.css` | Look and layout |
 
@@ -49,7 +58,9 @@ With `image` the PNG replaces the green text button (it is the whole button, so 
 
 ## Making opponents harder (in story.js, on the chapter's `opponent`)
 `skill: 0-20` (Stockfish Skill Level), `uciElo: 1320-3190` (strength limiter, not the displayed rating),
-`depth: 1-2` (very weak), `movetime: ms` (thinking time).
+`depth: 1-2` (very weak), `movetime: ms` (thinking time), `blunder: 0-1` (chance of a random move instead).
+Prefer `depth` over `movetime` for weak bots: `movetime` gives different strength on fast and slow devices.
+The ELO number on a speaker is cosmetic. Real strength comes from the fields above.
 Examples: `{ skill: 0, depth: 1 }` beginner, `{ uciElo: 1600, movetime: 300 }`, `{ skill: 20, movetime: 1000 }` boss.
 
 ## "Building up" the player
@@ -60,3 +71,20 @@ That same position is what "View current board" shows before the battle.
 ## Log position
 `logAnchor` in `CONFIG` (main.js): where the newest line sits in the text log. 0 = top, 0.5 = centre,
 1 = bottom. Default 0.55 = just below the centre.
+
+## Player, quips and material counter
+`story.js -> player.avatars` lists the pictures to choose from (`hero1.png` ... `hero4.png`).
+`defaultQuips` and each battle's `quips` hold what characters say when nothing has been said for a few moves
+(`idle`), when they are winning big (`winningBig`) or losing big (`losingBig`). `bigSwing` in `CONFIG` is how many
+points of material counts as "big". The +N counter next to each player shows the material lead like chess.com.
+
+## Sound
+Everything is synthesised in the browser, so there are no audio files to supply. Settings (title screen or the
+Settings button) has sliders for master, music, voices and effects plus an ambient toggle; choices are remembered.
+Ambient plays in occasional windows, not constantly. Each speaker has a `voice` (Undertale-style blips).
+Browsers only allow sound after a click, which is why there is a title screen.
+To use your own music, uncomment/fill `STORY.audio` in `story.js` (`boss`, `checkmate`, `ambient: [...]`) and put the files in `assets/`.
+
+## Troubleshooting: "Martin is too good" / random moves
+Opening `index.html` by double-click blocks Stockfish (browsers forbid workers from disk), so the opponent
+falls back to random moves and a warning line appears in the log. Always test via a server or GitHub Pages.

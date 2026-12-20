@@ -23,13 +23,19 @@
           <div class="board-column">
             <div class="player-bar" id="top-bar">
               <div class="avatar" id="top-avatar"></div>
-              <div class="bar-text"><span class="bar-name" id="top-name"></span><span class="bar-elo" id="top-elo"></span></div>
+              <div class="bar-text">
+                <div class="bar-main"><span class="bar-name" id="top-name"></span><span class="bar-elo" id="top-elo"></span></div>
+                <div class="cap" id="top-cap"></div>
+              </div>
               <span class="dot" id="top-dot"></span>
             </div>
             <div id="board" aria-label="Chess board"></div>
             <div class="player-bar" id="bottom-bar">
               <div class="avatar" id="bottom-avatar"></div>
-              <div class="bar-text"><span class="bar-name" id="bottom-name"></span><span class="bar-elo" id="bottom-elo"></span></div>
+              <div class="bar-text">
+                <div class="bar-main"><span class="bar-name" id="bottom-name"></span><span class="bar-elo" id="bottom-elo"></span></div>
+                <div class="cap" id="bottom-cap"></div>
+              </div>
               <span class="dot" id="bottom-dot"></span>
             </div>
           </div>
@@ -43,6 +49,7 @@
       <header class="log-head">
         <h1>Chess Story Mode</h1>
         <div class="tools">
+          <button id="btn-settings" title="Settings">&#9881; Settings</button>
           <button id="btn-flip" title="Flip board">&#8645; Flip</button>
           <button id="btn-restart" title="Restart this battle">&#8634; Restart</button>
         </div>
@@ -51,9 +58,43 @@
     </aside>
   </main>
 
-  <script src="engine.js"></script>
+  <!-- title screen: its button is also the click browsers need before they allow sound -->
+  <div id="title" class="overlay">
+    <div class="dialog title-card">
+      <h1>Chess Story Mode</h1>
+      <p class="subtitle">A tiny chess adventure</p>
+      <button id="title-play" class="choice">Play</button>
+      <button id="title-settings" class="plain">&#9881; Settings</button>
+    </div>
+  </div>
+
+  <div id="settings" class="overlay" hidden>
+    <div class="dialog">
+      <h2>Settings</h2>
+      <label class="slider">Master volume <input type="range" min="0" max="100" data-key="master"><output></output></label>
+      <label class="slider">Music (ambient + boss) <input type="range" min="0" max="100" data-key="music"><output></output></label>
+      <label class="slider">Voices (talking beeps) <input type="range" min="0" max="100" data-key="voice"><output></output></label>
+      <label class="slider">Effects (moves, checkmate) <input type="range" min="0" max="100" data-key="sfx"><output></output></label>
+      <label class="check"><input type="checkbox" data-key="ambient"> Ambient music now and then</label>
+      <button id="settings-close" class="choice">Done</button>
+    </div>
+  </div>
+
+  <script>window.__csmErrors = []; window.addEventListener("error", function (e) { window.__csmErrors.push((e.filename || "").split("/").pop() + ":" + e.lineno + " " + e.message); });</script>
+    <script src="engine.js"></script>
   <script src="ai.js"></script>
+  <script src="audio.js"></script>
   <script src="story.js"></script>
   <script src="main.js"></script>
+<script>
+  // If the game script crashed on load (usually an out-of-date story.js), say so instead of a dead Play button.
+  if (!window.__csmReady) {
+    var b = document.getElementById("title-play");
+    if (b) b.onclick = function () {
+      alert("Chess Story Mode could not start.\n\n" + window.__csmErrors.join("\n") +
+        "\n\nMost common cause: story.js is from an older version. Use the story.js from the latest zip (copy your characters into it).");
+    };
+  }
+</script>
 </body>
 </html>
