@@ -15,7 +15,14 @@
         <!-- chapter map: shown between battles -->
         <div id="map-view">
           <h2 class="map-title" id="map-title"></h2>
-          <div id="map"></div>
+          <div id="map-viewport">
+            <div id="map"></div>
+            <div class="map-ctl">
+              <button id="map-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+              <button id="map-zoom-out" title="Zoom out" aria-label="Zoom out">&minus;</button>
+              <button id="map-recenter" title="Back to where you are" aria-label="Recentre">&#9678;</button>
+            </div>
+          </div>
         </div>
 
         <!-- board: shown during a battle (or as a read-only preview) -->
@@ -27,7 +34,14 @@
                 <div class="bar-main"><span class="bar-name" id="top-name"></span><span class="bar-elo" id="top-elo"></span></div>
                 <div class="cap" id="top-cap"></div>
               </div>
+              <div class="say-bubble" id="top-bubble" hidden></div>
+              <span class="clock" id="top-clock" hidden></span>
               <span class="dot" id="top-dot"></span>
+            </div>
+            <div id="plan-bar" class="plan-bar" hidden>
+              <span id="plan-text"></span>
+              <button id="plan-lock" class="choice">Lock in</button>
+              <button id="plan-cancel" class="plain">Cancel</button>
             </div>
             <div id="board" aria-label="Chess board"></div>
             <div class="player-bar" id="bottom-bar">
@@ -36,8 +50,18 @@
                 <div class="bar-main"><span class="bar-name" id="bottom-name"></span><span class="bar-elo" id="bottom-elo"></span></div>
                 <div class="cap" id="bottom-cap"></div>
               </div>
+              
+              <div class="say-bubble" id="bottom-bubble" hidden></div>
+              <span class="clock" id="bottom-clock" hidden></span>
               <span class="dot" id="bottom-dot"></span>
             </div>
+            <div id="coach-box" hidden>
+              <span class="avatar coach" id="coach-face"></span>
+              <div class="coach-text"><strong id="coach-name"></strong><span id="coach-line"></span></div>
+              <button id="coach-use" class="choice"></button>
+            </div>
+            <div id="twin-panel" class="twin-panel" hidden></div>
+            <div id="custom-panel" class="custom-panel" hidden></div>
           </div>
         </div>
 
@@ -49,14 +73,43 @@
       <header class="log-head">
         <h1>Chess Story Mode</h1>
         <div class="tools">
+          <button id="btn-save" title="Save / load your game">&#128190; Save</button>
           <button id="btn-settings" title="Settings">&#9881; Settings</button>
           <button id="btn-flip" title="Flip board">&#8645; Flip</button>
           <button id="btn-restart" title="Restart this battle">&#8634; Restart</button>
         </div>
       </header>
+      <!-- the chess club: pick a coach -->
+      <div id="club-view" hidden>
+        <h2>Chess Club</h2>
+        <div id="club-row"></div>
+        <button id="club-leave" class="choice">Leave the club</button>
+      </div>
       <div id="log" aria-live="polite"></div>
+      <button id="btn-skip" hidden>Skip to battle &#9197;</button>
+      <div class="corner-btns">
+        <button id="btn-use" title="Open your bag">Use</button>
+        <button id="btn-help" title="Act: use your abilities">Act</button>
+      </div>
+      <div id="task-tray" class="task-tray" hidden></div>
+      <div id="actmenu" class="bag" hidden>
+        <div class="bag-head"><strong>Act</strong><button id="act-close" class="plain" aria-label="Close">&times;</button></div>
+        <div id="act-items"></div>
+      </div>
+      <div id="bag" class="bag" hidden>
+        <div class="bag-head"><strong>Bag</strong><button id="bag-close" class="plain" aria-label="Close bag">&times;</button></div>
+        <div id="bag-items"></div>
+      </div>
     </aside>
   </main>
+
+  <div id="puzzle" hidden>
+    <div class="puzzle-card">
+      <div class="puzzle-head"><strong id="puzzle-title"></strong><span class="clock" id="puzzle-clock"></span></div>
+      <div id="puzzle-board"></div>
+      <p id="puzzle-msg" role="status"></p>
+    </div>
+  </div>
 
   <!-- title screen: its button is also the click browsers need before they allow sound -->
   <div id="title" class="overlay">
@@ -64,7 +117,26 @@
       <h1>Chess Story Mode</h1>
       <p class="subtitle">A tiny chess adventure</p>
       <button id="title-play" class="choice">Play</button>
+      <button id="title-load" class="choice secondary">Load game</button>
       <button id="title-settings" class="plain">&#9881; Settings</button>
+    </div>
+  </div>
+
+  <div id="savebox" class="overlay" hidden>
+    <div class="dialog">
+      <h2 id="save-title">Save / Load</h2>
+      <p class="hint" id="save-hint"></p>
+      <textarea id="save-text" rows="4" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      <div class="row">
+        <button id="save-copy" class="choice">Copy code</button>
+        <button id="save-download" class="choice secondary">Download file</button>
+      </div>
+      <div class="row">
+        <button id="save-load" class="choice">Load this code</button>
+        <label class="choice secondary filebtn">Load from file<input type="file" id="save-file" accept=".txt,.csm,text/plain" hidden></label>
+      </div>
+      <p class="hint" id="save-msg" role="status"></p>
+      <button id="save-close" class="plain">Close</button>
     </div>
   </div>
 

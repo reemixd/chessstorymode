@@ -253,7 +253,7 @@ const Chess = (() => {
     return n;
   }
 
-  return { START_FEN, FILES, sqName, nameSq, other, fromFEN, toFEN, apply, legalMoves, inCheck, status, san, positionKey, perft };
+  return { START_FEN, FILES, sqName, nameSq, other, fromFEN, toFEN, apply, legalMoves, inCheck, isAttacked, status, san, positionKey, perft };
 })();
 
 if (typeof module !== 'undefined') module.exports = Chess;

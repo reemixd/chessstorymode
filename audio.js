@@ -54,11 +54,17 @@ const Sound = (() => {
       noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const d = noiseBuf.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      ctx.onstatechange = () => { if (ctx.state === 'suspended' || ctx.state === 'interrupted') resume(); };
       applyVolumes();
       probeFiles();
       scheduleAmbient(9000);
     }
     if (ctx.state === 'suspended') ctx.resume();
+  }
+
+  /** Wake the audio up again (phones and browsers suspend it when the tab sleeps or after a long idle). Safe to call any time. */
+  function resume() {
+    if (ctx && ctx.state !== 'running') { try { ctx.resume().catch(() => {}); } catch (e) { /* ignore */ } }
   }
 
   function set(key, value) {
@@ -69,8 +75,11 @@ const Sound = (() => {
   }
 
   // ------------------------------------------------------------ building blocks
+  let live = 0; // sounds currently playing: if something ever piles up, new little blips are skipped instead of choking everything
   function tone({ freq, to, type = 'sine', t0 = 0, dur = 0.15, vol = 0.2, dest = 'sfx', lp }) {
     if (!ctx) return;
+    if (ctx.state !== 'running') resume();
+    if (live > 60 && dest === 'voice') return;
     const t = ctx.currentTime + t0;
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type;
@@ -85,6 +94,8 @@ const Sound = (() => {
     out.connect(typeof dest === 'string' ? bus[dest] : dest);
     o.start(t);
     o.stop(t + dur + 0.03);
+    live++;
+    o.onended = () => { live--; try { out.disconnect(); } catch (e) { /* ignore */ } };
   }
 
   function noise({ t0 = 0, dur = 0.05, vol = 0.2, freq = 2000, q = 1, type = 'bandpass', dest = 'sfx' }) {
@@ -98,6 +109,7 @@ const Sound = (() => {
     s.connect(f); f.connect(g); g.connect(typeof dest === 'string' ? bus[dest] : dest);
     s.start(t);
     s.stop(t + dur + 0.03);
+    s.onended = () => { try { g.disconnect(); } catch (e) { /* ignore */ } };
   }
 
   // ------------------------------------------------------------ voice blips
@@ -131,6 +143,22 @@ const Sound = (() => {
     lose() { // sad trombone
       [[392, 0], [370, 0.28], [349, 0.56]].forEach(([f, t]) => tone({ freq: f, to: f * 0.985, type: 'sawtooth', t0: t, dur: 0.27, vol: 0.12, lp: 900 }));
       tone({ freq: 330, to: 262, type: 'sawtooth', t0: 0.84, dur: 1.0, vol: 0.13, lp: 800 });
+    },
+    brilliant() { // sparkly rising arpeggio
+      [659, 784, 988, 1319, 1568, 1976].forEach((f, i) => tone({ freq: f, type: 'triangle', t0: i * 0.07, dur: 0.4, vol: 0.13 }));
+      for (let i = 0; i < 6; i++) tone({ freq: rand(2400, 4200), t0: 0.2 + i * 0.07, dur: 0.18, vol: 0.05 });
+    },
+    proj() { // quick whoosh + blip
+      noise({ dur: 0.25, freq: 2500, q: 0.6, vol: 0.22 });
+      tone({ freq: 500, to: 1500, type: 'sine', dur: 0.18, vol: 0.14 });
+    },
+    freeze() { // icy crackle
+      tone({ freq: 1800, to: 300, type: 'triangle', dur: 0.5, vol: 0.14 });
+      for (let i = 0; i < 7; i++) noise({ t0: i * 0.05, dur: 0.04, freq: rand(4000, 9000), type: 'highpass', vol: 0.12 });
+    },
+    task() {
+      tone({ freq: 784, type: 'square', dur: 0.09, vol: 0.1 });
+      tone({ freq: 1175, type: 'square', t0: 0.09, dur: 0.18, vol: 0.1 });
     },
     draw() {
       tone({ freq: 523, type: 'triangle', dur: 0.2, vol: 0.18 });
@@ -289,6 +317,7 @@ const Sound = (() => {
       o.connect(g);
       if (lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; g.connect(f); f.connect(out); } else g.connect(out);
       o.start(t); o.stop(t + dur + 0.02);
+      o.onended = () => { try { g.disconnect(); } catch (e) { /* ignore */ } };
     };
     const drum = (t, kind) => {
       if (kind === 'kick') {
@@ -315,6 +344,7 @@ const Sound = (() => {
     };
     const timer = setInterval(() => {
       if (!alive) return;
+      if (next < ctx.currentTime - 0.25) { next = ctx.currentTime + 0.05; step = Math.ceil(step / 16) * 16; } // woke up late: skip ahead, never replay what was missed
       while (next < ctx.currentTime + 0.2) { play(step++, next); next += STEP; }
     }, 30);
 
@@ -343,7 +373,7 @@ const Sound = (() => {
   }
 
   return {
-    configure, unlock, set, blip, sfx, bossStart, bossStop,
+    configure, unlock, resume, set, blip, sfx, bossStart, bossStop,
     get settings() { return settings; },
     get ready() { return !!ctx; },
   };
