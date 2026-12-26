@@ -30,7 +30,9 @@
   const $ = id => document.getElementById(id);
   const stageEl = $('stage'), mapEl = $('map');
   const boardEl = $('board'), logEl = $('log'), tabEl = $('btn-viewboard');
-  const PLAYER = STORY.player.color;
+  const BUILD = 9;
+  const HOME = STORY.player.color;
+  let PLAYER = HOME;                  // your colour in the game on screen (see setSide)
   const chapters = STORY.chapters;
   const GLYPH = { k: '\u265A', q: '\u265B', r: '\u265C', b: '\u265D', n: '\u265E', p: '\u265F' };
   const CODES = ['w', 'b'].flatMap(c => ['k', 'q', 'r', 'b', 'n', 'p'].map(t => c + t));
@@ -74,7 +76,12 @@
   const COLS = chapters.reduce((a, ch, i) => { a.push(i && ch.fork && chapters[i - 1].fork === ch.fork ? a[i - 1] : i ? a[i - 1] + 1 : 0); return a; }, []);
   /** The road you skipped, once the Dark Lord has opened it up again. */
   const openRoad = i => skipped(i) && !!flags.backtrack;
-  const nodeName = ch => (isEvent(ch) ? ch.name : ch.opponent.name);
+  /** A chapter with `redeemed` changes for good once you have beaten it (flags[redeemed.flag]). */
+  const formOf = ch => {
+    const r = ch.redeemed;
+    return r && flags[r.flag] ? { ...ch, ...r, opponent: { ...ch.opponent, ...r.opponent } } : ch;
+  };
+  const nodeName = ch => (isEvent(ch) ? ch.name : formOf(ch).opponent.name);
 
   Sound.configure({ assetPath: CONFIG.assetPath, files: STORY.audio || {} });
 
@@ -215,7 +222,7 @@
   const hideBubbles = () => ['top', 'bottom'].forEach(p => { clearTimeout(bubbleTimers[p]); $(p + '-bubble').hidden = true; });
   function npcBubble(who, text, action) {
     if (background || !game || mode !== 'board' || who !== game.chapter.opponent.name) return;
-    showBubble(flipped ? 'bottom' : 'top', fill(text), action);
+    showBubble(foeAt(), fill(text), action);
   }
 
   function logSystem(t) {
@@ -313,6 +320,7 @@
     if (game.lastMove) { add('hl last', game.lastMove.from); add('hl last', game.lastMove.to); }
     for (const h of Object.values(game.hops || {}).flat()) { add('hl hop', h.from); add('hl hop', h.to); }
     if (game.hint) { const cls = game.hint.foe ? 'hl hint foe' : 'hl hint'; add(cls, game.hint.from); add(cls, game.hint.to); }
+    for (const sq of game.danger || []) add('hl hint foe', sq);
     if (game.selected !== null) add('hl sel', game.selected);
     if (Chess.inCheck(s)) add('hl check', s.board.indexOf(s.turn + 'k'));
     for (const u of units(game)) {
@@ -566,7 +574,7 @@
 
     chapters.forEach((ch, i) => {
       const ev = isEvent(ch);
-      const info = ev ? { image: ch.image, color: ch.color || '#8aa4c8' } : speaker(ch.opponent.name);
+      const info = ev ? { image: ch.image, color: ch.color || '#8aa4c8' } : speaker(formOf(ch).opponent.name);
       const missed = i < cleared && ((ch.club && !flags.club) || (ch.moat && !myCoaches().includes('stockfish'))); // can still be visited
       const state = skipped(i) ? (!openRoad(i) ? 'locked skipped' : flags['done_' + ch.id] ? 'done' : 'current side')
         : missed ? 'current side' : i < cleared ? 'done' : COLS[i] === COLS[cleared] ? 'current' : 'locked';
@@ -640,6 +648,13 @@
   }
 
 
+  // ------------------------------------------------------------------ your colour
+  const WHITE_CHANCE = 0.75;
+  function setSide(color) { PLAYER = color; flipped = color === 'b'; }
+  /** Screen edge the opponent / you are drawn on (the Flip button can swap them). */
+  const foeAt = () => (flipped === (PLAYER === 'w') ? 'bottom' : 'top');
+  const meAt = () => (foeAt() === 'top' ? 'bottom' : 'top');
+
   // ------------------------------------------------------------------ army (what the player brings into EVERY fight)
   const UNL = id => (STORY.unlocks && STORY.unlocks[id]) || null;
   const mirrorSq = name => (PLAYER === 'w' ? name : name[0] + (9 - Number(name[1])));
@@ -663,12 +678,12 @@
     for (const id of unlocked) {
       const u = UNL(id);
       if (!u || u.ability !== 'projection' || !army.assign[id]) continue;
-      const sq = Chess.nameSq(army.assign[id]);
+      const sq = Chess.nameSq(mirrorSq(army.assign[id]));
       if (state.board[sq] === PLAYER + 'b') out.push({ owner: PLAYER, sq, cd: 0, frozen: false, plan: null, justSet: false, dead: false });
     }
     const theirs = (opp.powers || {}).projection;
     for (const name of [].concat(theirs || [])) {
-      const color = Chess.other(PLAYER), sq = Chess.nameSq(name);
+      const color = Chess.other(PLAYER), sq = Chess.nameSq(color === 'w' ? name[0] + (9 - Number(name[1])) : name); // written for Black
       if (state.board[sq] === color + 'b') out.push({ owner: color, sq, cd: 0, frozen: false, plan: null, justSet: false, dead: false });
     }
     return out;
@@ -725,7 +740,7 @@
     if (g.frozen[foe] && g.frozen[foe].sq === move.to) g.frozen[foe] = null; // the watched piece was taken
     const held = g.frozen[mover];
     if (held && --held.turns <= 0) g.frozen[mover] = null;
-    for (const [id, set] of [['longshot', g.long], ['lockdown', g.lee]]) {
+    for (const [id, set] of [['longshot', g.long], ['lockdown', g.lee], ['rookspawn', g.rooks]]) {
       const p = set[mover];
       if (!p) continue;
       if (id === 'longshot' && move.long) { p.wait = powerCfg(id).every; p.armed = false; }
@@ -802,7 +817,7 @@
       hops: { w: [], b: [] }, hint: null, moveLine: null, instant: false, slow: false, brilliant: null, rookWait: 0,
       units: makeUnits(state, chapter.opponent), gamble: makeGamble(chapter.opponent), planning: null, picking: false,
       long: makePower('longshot', chapter.opponent), lee: makePower('lockdown', chapter.opponent), frozen: { w: null, b: null },
-      myMoves: 0, puzzle: false,
+      myMoves: 0, puzzle: false, rooks: makePower('rookspawn', chapter.opponent),
       session,
     };
     resetGameTasks();
@@ -848,7 +863,8 @@
     for (const g of match || (game ? [game] : [])) { // both of the twins' clocks run at once
       if (!g.clock || !g.active || g.over || (g.ply < 2 && !g.instant)) continue; // starts once both sides have moved (at once for the twins)
       const side = g.state.turn;
-      g.clock[side] -= side === PLAYER && g.slow ? dt * 0.85 : dt;
+      const rush = g.puzzle && side === PLAYER ? (g.chapter.opponent.puzzles || {}).clockSpeed || 2 : 1;
+      g.clock[side] -= dt * rush * (side === PLAYER && g.slow ? 0.85 : 1);
       ticked = true;
       if (g.clock[side] <= 0) {
         g.clock[side] = 0;
@@ -1313,7 +1329,7 @@
         : `${unitName(g, u)}: projecting`);
       else if (u.cd > 0) parts.push(`${unitName(g, u)}: cooldown ${plural(u.cd)}${u.frozen ? ` (frozen on ${Chess.sqName(u.sq)})` : ''}`);
     }
-    for (const [id, set] of [['longshot', g.long], ['lockdown', g.lee]]) {
+    for (const [id, set] of [['longshot', g.long], ['lockdown', g.lee], ['rookspawn', g.rooks]]) {
       for (const [c, p] of Object.entries(set)) if (p.wait > 0) parts.push(`${c === PLAYER ? UNL(id).name : sideName(g, c) + "'s " + UNL(id).name}: ${plural(p.wait)}`);
     }
     for (const [c, gm] of Object.entries(g.gamble)) {
@@ -1467,6 +1483,7 @@
     refreshPreview();
   }
   function refreshPreview() {
+    setSide(HOME);
     initGame(chapters[nextBattleIndex()]);
     renderCustom();
   }
@@ -1477,20 +1494,21 @@
     p.appendChild(make('h3', '', UI.customiseBoard || 'Customise board'));
     const pieceIds = [...unlocked].filter(id => (UNL(id) || {}).type === 'piece'), abIds = abilityUnlockIds();
     const powers = [...unlocked].filter(id => (UNL(id) || {}).type === 'power');
-    for (const id of powers) p.appendChild(make('p', 'note', `${UNL(id).name}: use it in a fight with Act.`));
     const coaches = myCoaches();
     if (coaches.length) {
       p.appendChild(make('h3', '', 'Current coach'));
-      const row = make('div', 'row');
+      const row = make('div', 'row coach-row');
       for (const id of coaches) {
         const chip = make('button', 'coach-tile' + (flags.coach === id ? ' on' : ''));
         chip.title = `${coachInfo(id).name}: ${coachInfo(id).abilityText}`;
-        chip.append(makeAvatar(coachInfo(id).name, coachInfo(id)), make('span', '', coachInfo(id).name));
+        chip.append(makeAvatar(coachInfo(id).name, coachInfo(id)));
+        chip.setAttribute('aria-label', coachInfo(id).name);
         chip.onclick = () => { flags.coach = id; renderCustom(); };
         row.appendChild(chip);
       }
       p.appendChild(row);
     }
+    for (const id of powers) p.appendChild(make('p', 'note', `${UNL(id).name}: use it in a fight with Act.`));
     if (!pieceIds.length && !abIds.length && !powers.length && !coaches.length) {
       p.appendChild(make('p', 'note', 'Win fights to unlock extra pieces and piece abilities. They will show up here.'));
       return;
@@ -1532,6 +1550,7 @@
     g.lastMove = move;
     g.hops[mover] = [];
     g.hint = null;
+    g.danger = null;
     g.ply++;
     if (move.captured) g.captured[mover].push(move.captured);
     deselect();
@@ -1599,14 +1618,33 @@
     const cfg = (g.chapter.opponent.cheat || {}).rooks;
     if (!cfg) return null;
     if (g.rookWait > 0) { g.rookWait--; return null; }
-    const sq = Chess.nameSq(cfg.square || 'a1');
+    const corner = Chess.other(PLAYER) === 'b' ? 'a8' : 'a1'; // its own queen's-rook corner
+    const sq = Chess.nameSq(corner);
     if (g.state.board[sq]) return null;
     const board = [...g.state.board];
     board[sq] = Chess.other(PLAYER) + 'r';
     g.state = { ...g.state, board };
     g.legal = Chess.legalMoves(g.state);
     g.rookWait = cfg.cooldown ?? 3;
-    return cfg.square || 'a1';
+    return corner;
+  }
+
+  /** The same trick in your hands (the Rook Spawner power). It does not use up your turn. */
+  function summonRook(g) {
+    const p = g.rooks[PLAYER], corner = PLAYER === 'w' ? 'a1' : 'a8', sq = Chess.nameSq(corner);
+    if (!p || p.wait > 0 || !canPlay()) return;
+    if (g.state.board[sq]) { logSystem(`${corner} is occupied. Clear the corner first.`); return; }
+    const board = [...g.state.board];
+    board[sq] = PLAYER + 'r';
+    if (Chess.isAttacked(board, board.indexOf(Chess.other(PLAYER) + 'k'), PLAYER)) { logSystem('A rook there would give check on your own turn. Not allowed.'); return; }
+    g.state = { ...g.state, board };
+    p.wait = powerCfg('rookspawn').every;
+    applyPowers(g);
+    deselect();
+    render();
+    updateBars();
+    Sound.sfx('task');
+    logSystem(`A rook appears on ${corner}.`);
   }
 
   async function cheatingMove(g, opp) {
@@ -1669,7 +1707,7 @@
     const c = coachInfo(flags.coach), who = c ? c.name : 'Great Sage';
     const piece = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' }[before.board[move.from][1]];
     const text = `Illegal move! That ${piece} cannot get from ${Chess.sqName(move.from)} to ${Chess.sqName(move.to)}.`;
-    showBubble(flipped ? 'top' : 'bottom', text);
+    showBubble(meAt(), text);
     logSay(who, text);
     Sound.sfx('check');
   }
@@ -1685,11 +1723,14 @@
         opp.movetime = Math.min(opp.movetime || cap, cap);
       }
       opp.ban = heldSquares(g, g.state.turn);
-      const move = bossLongShot(g) || await (opp.cheat ? cheatingMove(g, opp) : ChessAI.chooseMove(g.state, opp));
+      const hissed = g.hissed;
+      if (hissed) Object.assign(opp, { skill: 0, depth: 1, style: null, cheat: null, blunder: 0 }); // Mittens rattled them
+      const move = (hissed ? null : bossLongShot(g)) || await (opp.cheat ? cheatingMove(g, opp) : ChessAI.chooseMove(g.state, opp));
+      if (hissed && alive()) { g.hissed = false; g.hissAt = g.ply + 12; } // six of your moves
       if (!alive()) return;
       if (!ChessAI.available && !engineWarned) {
         engineWarned = true;
-        logSystem('Heads up: the chess engine could not start (is the page opened straight from a file?). Opponents are playing random moves. Use a web server or GitHub Pages.');
+        logSystem('Heads up: the chess engine could not start. Opponents are playing random moves. Check that the whole stockfish folder is next to index.html.');
       }
       const apply = () => {
         if (!alive()) return;
@@ -1798,7 +1839,7 @@
     puzzle = { g, start, state: start, step: 1, sel: -1, wrong: 0, busy: false };
     puzzleEl.hidden = false;
     $('puzzle-title').textContent = `${g.chapter.opponent.name}: puzzle time!`;
-    $('puzzle-msg').textContent = 'White to play. Mate in 2, and it starts with a rook sacrifice. Your clock is running.';
+    $('puzzle-msg').textContent = 'White to play. Mate in 2, and it starts with a rook sacrifice. Your clock is running DOUBLE speed!';
     logSystem(`${g.chapter.opponent.name} sets you a puzzle. Solve it before you can move.`);
     Sound.sfx('freeze');
     drawPuzzle();
@@ -1817,18 +1858,45 @@
     if (P.sel >= 0) mark('hl sel', P.sel);
     if (Chess.inCheck(P.state)) mark('hl check', P.state.board.indexOf(P.state.turn + 'k'));
     if (P.step === 1 && P.wrong >= 3) { const key = Chess.legalMoves(P.start).find(m => forcesMate(P.start, m)); if (key) mark('hl hint', key.from); }
-    P.state.board.forEach((p, sq) => { if (p) put(pieceDiv(p), sq); });
+    P.state.board.forEach((p, sq) => { if (p) { const el = pieceDiv(p); el.dataset.sq = sq; put(el, sq); } });
     if (P.sel >= 0) for (const m of Chess.legalMoves(P.state)) if (m.from === P.sel) mark('mark ' + (m.captured ? 'capture' : 'move'), m.to);
   }
-  puzzleBoard.onpointerdown = e => {
-    const P = puzzle;
-    if (!P || P.busy) return;
+  // tap a piece then a square, or drag it there
+  let pdrag = null;
+  const puzzleSq = e => {
     const r = puzzleBoard.getBoundingClientRect();
     const col = Math.floor(((e.clientX - r.left) / r.width) * 8), row = Math.floor(((e.clientY - r.top) / r.height) * 8);
-    if (col < 0 || col > 7 || row < 0 || row > 7) return;
-    const sq = row * 8 + col, moves = Chess.legalMoves(P.state);
-    const move = moves.find(m => m.from === P.sel && m.to === sq && (!m.promo || m.promo === 'q'));
-    if (!move) { P.sel = moves.some(m => m.from === sq) ? sq : -1; drawPuzzle(); return; }
+    return col < 0 || col > 7 || row < 0 || row > 7 ? -1 : row * 8 + col;
+  };
+  const puzzleMove = (P, from, to) => Chess.legalMoves(P.state).find(m => m.from === from && m.to === to && (!m.promo || m.promo === 'q'));
+  puzzleBoard.onpointerdown = e => {
+    const P = puzzle, sq = P ? puzzleSq(e) : -1;
+    if (!P || P.busy || sq < 0) return;
+    e.preventDefault();
+    const move = puzzleMove(P, P.sel, sq);
+    if (move) { puzzleTry(P, move); return; }
+    P.sel = Chess.legalMoves(P.state).some(m => m.from === sq) ? sq : -1;
+    drawPuzzle();
+    if (P.sel < 0) return;
+    pdrag = { P, from: sq, el: puzzleBoard.querySelector(`.piece[data-sq="${sq}"]`) };
+    try { puzzleBoard.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  };
+  puzzleBoard.onpointermove = e => {
+    if (!pdrag || pdrag.P !== puzzle) return;
+    const r = puzzleBoard.getBoundingClientRect();
+    pdrag.el.style.left = ((e.clientX - r.left) / r.width) * 100 - 6.25 + '%';
+    pdrag.el.style.top = ((e.clientY - r.top) / r.height) * 100 - 6.25 + '%';
+    pdrag.el.style.zIndex = 5;
+  };
+  puzzleBoard.onpointerup = puzzleBoard.onpointercancel = e => {
+    const d = pdrag;
+    pdrag = null;
+    if (!d || d.P !== puzzle || d.P.busy) return;
+    const move = e.type === 'pointerup' && puzzleMove(d.P, d.from, puzzleSq(e));
+    if (move) puzzleTry(d.P, move);
+    else drawPuzzle(); // snap back, still selected
+  };
+  function puzzleTry(P, move) {
     P.sel = -1;
     const after = Chess.apply(P.state, move);
     const right = P.step === 1 ? forcesMate(P.state, move) : Chess.inCheck(after) && !Chess.legalMoves(after).length;
@@ -1915,6 +1983,7 @@
 
   /** Paint the final position (board, last move, both players, result) onto a canvas. */
   async function drawShot(snap, useImages) {
+    if (location.protocol === 'file:') useImages = false;
     const S = 100, BAR = 84, FOOT = 64, W = S * 8, H = BAR * 2 + S * 8 + FOOT;
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
@@ -2157,11 +2226,14 @@
   }
 
   async function playGame(chapter) {
+    // 75% White, 25% Black. Fixed positions (the tutorial) keep your usual colour. Restart keeps the same colour.
+    const side = chapter.fen ? HOME : Math.random() < WHITE_CHANCE ? 'w' : 'b';
     for (;;) {
       session++;
       skipping = false;
       match = null;
       closePuzzle();
+      setSide(side);
       setMode('board');
       hideBubbles();
       if (chapter.boards) { // several opponents at once: one game each, swap whenever you like
@@ -2174,7 +2246,7 @@
       (match || [game]).forEach(g => { g.active = true; });
       drawTwinPanel();
       if (chapter.boss) Sound.bossStart();
-      logSystem(`Battle: ${playerName()} vs ${chapter.opponent.name}`);
+      logSystem(`Battle: ${playerName()} vs ${chapter.opponent.name}. You play ${side === 'w' ? 'White' : 'Black'}.`);
       if (match) logSystem('Two boards, one of you. Tap the small board to swap whenever you like. Beat both to win.');
       const shown = game;
       for (const g of match || [game]) if (g.state.turn !== PLAYER) { game = g; scheduleAI(); }
@@ -2213,7 +2285,7 @@
   }
 
   async function runNode(i) {
-    const ch = chapters[i];
+    const base = chapters[i], ch = formOf(base);
     const side = skipped(i);
     const first = side ? !flags['done_' + ch.id] : i >= cleared;
     const backToTheMap = () => { setMode('map'); renderMap(); focusMap(); };
@@ -2248,6 +2320,13 @@
     await play(first ? ch.win : ch.rematchWin || ch.win);
     if (first && ch.id === 'darklord') rescue();
     if (first) (ch.grants || []).forEach(id => grant(id)); // rewards that stick around for every later fight (see "Customise board")
+    if (base.redeemed) {
+      if (ch === base) flags[base.redeemed.flag] = 1;       // beaten once: they are themselves again
+      else if (base.redeemed.coach) joinCoach(base.redeemed.coach); // beaten again: they will coach you
+    }
+    const reward = base.coachReward;
+    if (reward && flags.coach === reward.needs) joinCoach(reward.coach);
+    else if (reward && !myCoaches().includes(reward.coach) && reward.hint) logNarration(reward.hint);
     trackEvent('win', 1, { chapter: ch.id });
     if (!first) logSystem(UI.rematchWon);
     else if (side) { flags['done_' + ch.id] = 1; backToTheMap(); }
@@ -2259,6 +2338,14 @@
   const coachInfo = id => CLUB.coaches.find(c => c.id === id) || null;
   const myCoaches = () => String(flags.coaches || '').split(',').filter(coachInfo);
   const addCoach = id => { flags.coaches = [...new Set(myCoaches()).add(id)].join(','); };
+
+  function joinCoach(id) {
+    if (myCoaches().includes(id)) return;
+    addCoach(id);
+    if (!coachInfo(flags.coach)) flags.coach = id;
+    logSystem(`${coachInfo(id).name} can now be your coach! Pick them in "${UI.customiseBoard}" on the map.`);
+    Sound.sfx('win');
+  }
 
   /** Deep in the forest, one of Magnus or Hikaru is taken. */
   function kidnap() {
@@ -2324,11 +2411,12 @@
     setAvatar(face, c.name, c);
     face.classList.add('coach');
     const ready = !!(c.id === 'magnus' && game.brilliant && game.brilliant.ply === game.ply && game.brilliant.move);
-    const used = c.id === 'hikaru' && game.slow;
+    const used = (c.id === 'hikaru' && game.slow) || (c.id === 'mittens' && (game.hissed || (game.hissAt || 0) > game.ply));
     $('coach-name').textContent = `Coach ${c.name}`;
     $('coach-line').textContent = ready ? c.readyLine : used ? c.usedLine : game.coachLine || (c.ask || [''])[0];
-    $('coach-use').textContent = used ? 'Active' : c.abilityName;
-    $('coach-use').disabled = used;
+    const asking = c.id === 'stockfish' && game.asking;
+    $('coach-use').textContent = used ? 'Active' : asking ? 'Thinking\u2026' : c.abilityName;
+    $('coach-use').disabled = used || !!asking;
     box.classList.toggle('ready', ready || (!!game.coachNudge && !used));
   }
 
@@ -2344,6 +2432,20 @@
       g.idleCoach = 0;
       if (!background) Sound.blip({ pitch: 420, wave: 'sine' });
     } else g.coachLine = c.ask[0];
+  }
+
+  /** Your pieces that are attacked and either undefended or attacked by something cheaper. */
+  function looseSquares(board) {
+    const foe = Chess.other(PLAYER), out = [];
+    board.forEach((p, sq) => {
+      if (!p || p[0] !== PLAYER || p[1] === 'k' || !Chess.isAttacked(board, sq, foe)) return;
+      const without = [...board];
+      without[sq] = foe + 'p'; // could you take back on this square?
+      const cheaper = board.some((q, from) => q && q[0] === foe && VALUE[q[1]] < VALUE[p[1]] &&
+        Chess.legalMoves({ ...Chess.fromFEN(Chess.START_FEN), board, turn: foe, ep: -1, castling: '' }).some(m => m.from === from && m.to === sq));
+      if (cheaper || !Chess.isAttacked(without, sq, PLAYER)) out.push(sq);
+    });
+    return out;
   }
 
   /** Is there a brilliant move on the board right now? Remembered until the next move. */
@@ -2365,7 +2467,7 @@
   async function useCoach() {
     const c = coachInfo(flags.coach), g = game;
     if (!c || mode !== 'board' || !g || !g.active || g.over) return;
-    const say = text => { showBubble(flipped ? 'top' : 'bottom', text, true); logSystem(text); };
+    const say = text => { showBubble(meAt(), text, true); logSystem(text); };
     g.coachNudge = false;
     g.idleCoach = 0;
     if (c.id === 'hikaru') {
@@ -2388,12 +2490,36 @@
         if (Chess.inCheck(state)) { say('Stockfish: get out of check first.'); return; }
         state = { ...state, turn: Chess.other(PLAYER), ep: -1 };
       }
-      const ply = g.ply, res = await ChessAI.analyze(Chess.toFEN(state), 12);
+      if (g.asking) return;
+      g.asking = true;
+      updateCoach();
+      const ply = g.ply, res = await ChessAI.advise(Chess.toFEN(state), 12);
+      g.asking = false;
+      if (game !== g) return;
       const m = res && Chess.legalMoves(state).find(x => res.best.startsWith(Chess.sqName(x.from) + Chess.sqName(x.to)));
-      if (!m || game !== g || g.ply !== ply) return;
+      if (g.ply !== ply) { say('Stockfish: they moved before I could answer. Ask again.'); updateCoach(); return; }
+      if (!m) {
+        say('Stockfish could not work this one out. Tap again.');
+        updateCoach();
+        return;
+      }
       g.hint = { from: m.from, to: m.to, foe: true };
       render();
       say(`Stockfish: their engine move is ${Chess.san(state, m)}.`);
+    } else if (c.id === 'levy') {
+      if (g.state.turn !== PLAYER) { say('Levy waits for your turn.'); return; }
+      const loose = looseSquares(g.state.board);
+      g.danger = loose;
+      render();
+      say(loose.length ? `Levy circles ${loose.map(Chess.sqName).join(', ')}: you could lose material there.` : 'Levy checks every piece: nothing is hanging.');
+      Sound.sfx('task');
+    } else if (c.id === 'mittens') {
+      const wait = Math.ceil(((g.hissAt || 0) - g.ply) / 2);
+      if (g.hissed) { say('Mittens has already hissed. Make your move.'); return; }
+      if (wait > 0) { say(`Mittens is napping. Ready in ${plural(wait)}.`); return; }
+      (match || [g]).forEach(x => { x.hissed = true; });
+      say('Mittens hisses. Your opponent is rattled: their next move will be a poor one.');
+      Sound.sfx('freeze');
     }
     updateCoach();
   }
@@ -2405,7 +2531,7 @@
     const c = coachInfo(flags.coach);
     if (!c || !c.reactions || background || mode !== 'board') return;
     const kind = st.check ? 'inCheck' : move.captured ? 'lostPiece' : g.lastPlayer.capture ? 'tookPiece' : null;
-    if (kind && c.reactions[kind] && Math.random() < 0.6) showBubble(flipped ? 'top' : 'bottom', pick(c.reactions[kind]), true);
+    if (kind && c.reactions[kind] && Math.random() < 0.6) showBubble(meAt(), pick(c.reactions[kind]), true);
   }
 
   function runClub() {
@@ -2515,11 +2641,13 @@
   async function run() {
     renderMap();
     setMode('map');
+    setSide(HOME);
     initGame(chapters[nextBattleIndex()]);
     if (prologueDone) { logSystem(`Welcome back, ${playerName()}!`); restoreTaskCards(); }
     else { await play(STORY.prologue); prologueDone = true; }
     for (;;) { // the map is the hub: click a node, play it, come back
       setMode('map');
+      setSide(HOME);
       initGame(chapters[nextBattleIndex()]);
       renderMap();
       focusMap();
@@ -2634,7 +2762,12 @@
       if (lee.wait > 0) item('Surveillance: charging', `Ready in ${plural(lee.wait)}.`, null, { disabled: true });
       else item('Surveillance', 'Pick an enemy piece. It cannot move for 2 turns.', () => { close(); startWatch(); }, { disabled: !canPlay() });
     }
-    if (!mine.length && !gm && !ls && !lee) {
+    const rk = inBattle ? g.rooks[PLAYER] : null;
+    if (rk) {
+      if (rk.wait > 0) item('Rook Spawner: charging', `Ready in ${plural(rk.wait)}.`, null, { disabled: true });
+      else item('Rook Spawner', `Conjure a rook on ${PLAYER === 'w' ? 'a1' : 'a8'} if it is empty.`, () => { close(); summonRook(g); }, { disabled: !canPlay() });
+    }
+    if (!mine.length && !gm && !ls && !lee && !rk) {
       const note = document.createElement('div');
       note.className = 'bag-empty';
       note.style.marginBottom = '8px';
@@ -2670,7 +2803,7 @@
     for (const k of Object.keys(army.assign)) if (army.assign[k]) as[k] = army.assign[k];
     const st = {};
     for (const k of Object.keys(stats)) if (stats[k]) st[k] = stats[k];
-    return [6, cleared, f, avatars.indexOf(playerState.image), playerState.color, [...seenIntro], endingShown ? 1 : 0, prologueDone ? 1 : 0, inv, [...unlocked], on, as, tk, st];
+    return [7, cleared, f, avatars.indexOf(playerState.image), playerState.color, [...seenIntro], endingShown ? 1 : 0, prologueDone ? 1 : 0, inv, [...unlocked], on, as, tk, st];
   }
   function makeSaveCode() {
     const text = JSON.stringify(saveData());
@@ -2696,7 +2829,7 @@
     if (sum !== checksum(plain)) throw new Error('That code is damaged or incomplete. Make sure you copied all of it.');
     let d;
     try { d = JSON.parse(new TextDecoder().decode(plain)); } catch (e) { throw new Error('That code could not be read.'); }
-    if (!Array.isArray(d) || ![1, 2, 3, 4, 5, 6].includes(d[0])) throw new Error('That save is from a different version of the game.');
+    if (!Array.isArray(d) || ![1, 2, 3, 4, 5, 6, 7].includes(d[0])) throw new Error('That save is from a different version of the game.');
     return d;
   }
   function applySave(d) {
@@ -2730,12 +2863,19 @@
       seenNow = seenNow.map(n => (n === 0 ? 1 : n === 1 ? 0 : n === 9 ? 12 : n === 10 ? 13 : n === 11 ? 15 : n));
       if (cleared === 1) cleared = 0; else if (cleared > 9) cleared = 9;
     }
+    if (ver < 7) { // Mittens and Rey Enigma were added before ChatGPT
+      seenNow = seenNow.map(n => (n === 15 ? 17 : n));
+      if (cleared > 15) cleared = 15;
+    }
+    chapters.forEach((ch, i) => { // already beaten before they could change back
+      if (ch.redeemed && cleared > i) flags[ch.redeemed.flag] = 1;
+    });
     chapters.forEach((ch, i) => { // past a crossroads without having chosen: go back and choose
       for (const k of Object.keys(ch.when || {})) if (cleared >= i && flags[k] === undefined) cleared = Math.min(cleared, i - 1);
     });
     seenIntro.clear();
     seenNow.forEach(n => { if (Number.isInteger(n) && n >= 0 && n < chapters.length) seenIntro.add(n); });
-    endingShown = ver >= 6 && !!ending; // older saves have new chapters before the ending
+    endingShown = ver >= 7 && !!ending; // older saves have new chapters before the ending
     prologueDone = !!prologue;
     for (const k of Object.keys(inventory)) delete inventory[k];
     for (const k of Object.keys(inv || {})) if (/^\w{1,24}$/.test(k) && !FORBIDDEN.has(k) && Number.isInteger(inv[k]) && inv[k] > 0) inventory[k] = Math.min(inv[k], 999);
@@ -2786,7 +2926,53 @@
     if (inGame) { restoreTaskCards(); mapWait(-1); } else { $('title-play').textContent = 'Continue'; }
     return d;
   };
+  // Testing shortcuts. Deliberately not mentioned anywhere in the game.
+  const plain = t => String(t).toLowerCase().replace(/[^a-z0-9]/g, '');
+  function command(line) {
+    const [cmd, ...rest] = line.trim().slice(1).split(/\s+/), arg = plain(rest.join(''));
+    if (plain(cmd) === 'win') {
+      const games = (match || (game ? [game] : [])).filter(g => g.active && !g.over);
+      if (mode !== 'board' || !games.length) throw new Error('No game is being played.');
+      saveEl.hidden = true;
+      closePuzzle();
+      if (match) { games.forEach(g => { g.over = true; }); logSystem('Checkmate.'); Sound.sfx('win'); games[0].resolve('win'); }
+      else endGame({ over: true, result: 'checkmate', winner: PLAYER });
+      return 'Done.';
+    }
+    if (plain(cmd) !== 'enable' || !arg) throw new Error('Unknown command.');
+    const all = arg === 'all', done = [];
+    for (const [id, u] of Object.entries(STORY.unlocks || {})) {
+      const names = [plain(id), plain(u.name), ...(u.type === 'piece' ? ['extraknight', 'extraknights'] : [])];
+      if (!all && !names.includes(arg)) continue;
+      grant(id, true);
+      if (u.type === 'piece') army.extras[id] = true;
+      if (u.type === 'ability' && !army.assign[id]) army.assign[id] = 'c1';
+      done.push(u.name);
+    }
+    for (const c of CLUB.coaches.filter(c => ['magnus', 'hikaru', 'stockfish', 'levy', 'mittens'].includes(c.id))) {
+      if (!all && arg !== c.id) continue;
+      if (c.id === 'levy') flags.levyGood = 1;
+      if (flags.kidnapped === c.id) flags.kidnapped = '';
+      addCoach(c.id);
+      if (!all || !coachInfo(flags.coach)) flags.coach = c.id;
+      done.push(c.name);
+    }
+    if (all || arg === 'rod' || arg === 'fishingrod') { if (!inventory.rod) { giveItem('rod', 1); done.push('Fishing Rod'); } }
+    if (!done.length) throw new Error('Nothing by that name.');
+    for (const g of match || (game ? [game] : [])) { // powers work in the current game too, ready at once
+      if (!g.active || g.over) continue;
+      for (const [id, set] of [['longshot', g.long], ['lockdown', g.lee], ['rookspawn', g.rooks]]) if (unlocked.has(id) && !set[PLAYER]) set[PLAYER] = { wait: 0, armed: false };
+      if (unlocked.has('gamble') && !g.gamble[PLAYER]) g.gamble[PLAYER] = { wait: 0, queued: -1, justSet: false };
+    }
+    updateCoach();
+    return `Enabled: ${done.join(', ')}. Extra pieces and the projection bishop appear from the next battle (or press Restart).`;
+  }
+
   $('save-load').onclick = () => {
+    if (saveText.value.trim().startsWith('/')) {
+      try { say(command(saveText.value)); } catch (e) { say(e.message, true); }
+      return;
+    }
     try { loadFromText(saveText.value); say('Save loaded!'); setTimeout(() => { saveEl.hidden = true; }, 500); }
     catch (e) { say(e.message, true); }
   };
@@ -2798,8 +2984,8 @@
     const code = saveText.value.trim();
     if (!code) { say('There is nothing to download yet. Use Save once you are in the game.', true); return; }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([code + '\n'], { type: 'text/plain' }));
-    a.download = 'chess-story-mode-save.txt';
+    a.href = URL.createObjectURL(new Blob([code + '\n'], { type: 'application/octet-stream' }));
+    a.download = 'chess-story-mode-save.csm';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 20000);
     say('Save file downloaded.');
@@ -2825,6 +3011,8 @@
       if (inp.type === 'checkbox') inp.checked = !!v;
       else { inp.value = Math.round(v * 100); inp.parentElement.querySelector('output').textContent = inp.value + '%'; }
     });
+    const engineState = !ChessAI.available ? 'NOT RUNNING (bots are weak)' : 'running';
+    $('build-info').textContent = `Version ${BUILD} \u00b7 Stockfish ${engineState}`;
     settingsEl.hidden = false;
   }
   const closeSettings = () => { settingsEl.hidden = true; };
@@ -2842,6 +3030,9 @@
   settingsEl.addEventListener('click', e => { if (e.target === settingsEl) closeSettings(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSettings(); saveEl.hidden = true; bagEl.hidden = true; actEl.hidden = true; cancelPlan(); } });
   $('btn-settings').onclick = openSettings;
+  const toolsEl = document.querySelector('.tools');
+  $('btn-menu').onclick = e => { e.stopPropagation(); toolsEl.classList.toggle('open'); };
+  document.addEventListener('click', () => toolsEl.classList.remove('open'));
   $('title-settings').onclick = openSettings;
 
   $('btn-flip').onclick = () => { if (!promoOpen) { flipped = !flipped; render(); updateBars(); } };

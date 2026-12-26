@@ -3,10 +3,15 @@ Put your images in this folder. Names the game looks for:
 Board:        board.png
 Pieces:       wk.png wq.png wr.png wb.png wn.png wp.png   (white)
               bk.png bq.png br.png bb.png bn.png bp.png   (black)
-Characters:   martin.png  nelson.png  greatsage.png  darklord.png
+Characters:   martin.png  nelson.png  naoya.png  david.png  twins.png  vex.png  vix.png  greatsage.png  darklord.png
 Player picks: hero1.png hero2.png hero3.png hero4.png   (labels/colours in story.js -> player.avatars)
 Map events:   forest.png  crossroads.png                 (event node icons)
 Choice PNGs:  choice-warrior.png   (optional, only where a choice has `image:` in story.js)
 Audio:        none needed (sounds are synthesised). Optional overrides via STORY.audio in story.js.
 
 Anything missing falls back to a simple placeholder, so you can add these one at a time.
+
+Chess club:  club.png  magnus.png  hikaru.png  levy.png  evil_levy.png  mittens.png  bobby.png
+Also:  zach.png  chatgpt.png  stockfish.png  moat.png
+Also:  crossroads2.png  harrykane.png  l.png
+Also:  evil_levy.png  reyenigma.png

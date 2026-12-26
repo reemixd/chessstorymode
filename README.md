@@ -179,6 +179,15 @@ Extra images (all optional): `club.png`, `magnus.png`, `hikaru.png`, `levy.png`,
 
 ## Latest changes
 
+- Runs on a PC by double-clicking `index.html` (keep the `stockfish` folder, including `offline.js`, next to it).
+- Levy starts as Evil Levy, turns good when beaten; beat him again to get him as a coach. Beat Mittens with Levy coaching to get Mittens.
+- New fights: Mittens and Rey Enigma, between Levy and ChatGPT. New pictures: `evil_levy.png`, `reyenigma.png`.
+
+- You are White 75% of the time and Black 25%. ChatGPT's rooks appear in its own corner. Beating it gives you the Rook Spawner.
+- Saves download as `.csm` files.
+- Levy's puzzles run your clock at double speed (`clockSpeed` in `story.js`).
+- Upload every file when you update, and check Settings shows the new version number.
+
 - Order: Zach (tutorial, no rematch), Chess Club, Martin, Forest, Nelson, Crossroads, David or Naoya, Twins, Second Crossroads, Harry Kane or L, Dark Lord, Still Moat, Levy, ChatGPT.
 - One coach only. The forest takes them; the other joins when you first beat the Dark Lord.
 - New powers (Act button): Long Shot (from Harry Kane), Surveillance (from L).

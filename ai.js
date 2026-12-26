@@ -18,8 +18,8 @@
  *                    setting is still far stronger than a real beginner, so this is how you make
  *                    "Martin, rated 250" actually feel like a 250.
  *
- * If the worker can't start (for example the page was opened straight from disk with file://,
- * which browsers block for workers) the opponent falls back to random moves and ChessAI.available
+ * Opened straight from disk (file://) the engines are started from stockfish/offline.js instead.
+ * If a worker still can't start the opponent falls back to random moves and ChessAI.available
  * becomes false (main.js shows a warning in the log). Run a local server to test the real thing:
  *   python3 -m http.server   then open http://localhost:8000
  */
@@ -31,12 +31,36 @@ const ChessAI = (() => {
   let queue = Promise.resolve();
   let usable = true;
 
-  function engine(path) {
-    if (engines[path]) return engines[path];
-    const E = engines[path] = { onLine: null, ok: true };
+  // Browsers will not start a worker from a file on disk, but they will from memory (a blob: address).
+  const blobs = {};
+  function workerURL(path) {
+    const pack = location.protocol === 'file:' && window.SF_OFFLINE;
+    if (!pack) return path;
+    const which = path === BIG ? 'big' : 'main';
+    if (!blobs[which]) {
+      // The worker may not fetch anything from a file:// page, so it carries the engine inside itself
+      // and answers its own request for the .wasm.
+      const prelude = `(() => {
+        const bytes = Uint8Array.from(atob('${pack[which].wasm}'), c => c.charCodeAt(0));
+        const mine = URL.createObjectURL(new Blob([bytes], { type: 'application/wasm' }));
+        const isWasm = u => String(u && u.url || u).indexOf('engine.wasm') !== -1;
+        const realFetch = self.fetch.bind(self), realOpen = XMLHttpRequest.prototype.open;
+        self.fetch = (u, o) => isWasm(u) ? Promise.resolve(new Response(bytes.slice(), { headers: { 'Content-Type': 'application/wasm' } })) : realFetch(u, o);
+        XMLHttpRequest.prototype.open = function (method, u, ...rest) { return realOpen.call(this, method, isWasm(u) ? mine : u, ...rest); };
+      })();\n`;
+      const source = atob(pack[which].js);
+      const code = Uint8Array.from(source, c => c.charCodeAt(0));
+      blobs[which] = URL.createObjectURL(new Blob([prelude, code], { type: 'text/javascript' })) + '#engine.wasm';
+    }
+    return blobs[which];
+  }
+  function engine(path, key = path) {
+    if (engines[key]) return engines[key];
+    const E = engines[key] = { onLine: null, ok: true };
     E.ready = new Promise((resolve, reject) => {
-      try { E.worker = new Worker(path); } catch (e) { reject(e); return; }
+      try { E.worker = new Worker(workerURL(path)); } catch (e) { reject(e); return; }
       E.worker.onerror = e => reject(e.error || new Error('Stockfish worker failed to load'));
+      setTimeout(() => reject(new Error('Stockfish did not start in time')), 45000); // never leave the game waiting forever
       E.worker.onmessage = ev => {
         const line = typeof ev.data === 'string' ? ev.data : '';
         if (line === 'uciok') E.worker.postMessage('isready');
@@ -224,8 +248,32 @@ const ChessAI = (() => {
     return job.catch(() => null);
   }
 
+  /**
+   * The Stockfish COACH has an engine of its own, so asking it never waits behind the opponent's thinking.
+   * Resolves { best } or null (engine could not start, or did not answer in time).
+   */
+  async function advise(fen, depth = 12) {
+    const key = tooCrowded(fen) ? 'coachBig' : 'coach';
+    const E = engine(tooCrowded(fen) ? BIG : MAIN, key);
+    const timeout = new Promise(res => setTimeout(() => res(null), 12000));
+    const ask = (async () => {
+      await E.ready;
+      if (!E.ok) return null;
+      E.send('setoption name Skill Level value 20');
+      await E.sync();
+      return new Promise(resolve => {
+        E.onLine = line => { if (line.startsWith('bestmove')) { E.onLine = null; resolve({ best: line.split(' ')[1] }); } };
+        E.send(`position fen ${fen}`);
+        E.send(`go depth ${depth} movetime 2500`);
+      });
+    })();
+    const res = await Promise.race([ask, timeout]).catch(() => null);
+    if (!res && engines[key]) { try { engines[key].worker.terminate(); } catch (e) { /* ignore */ } delete engines[key]; }
+    return res;
+  }
+
   /** Call early so Stockfish is loaded before the first opponent move. */
   const warmUp = () => engine(MAIN).ready;
 
-  return { chooseMove, analyze, warmUp, get available() { return usable; } };
+  return { chooseMove, analyze, advise, warmUp, get available() { return usable; } };
 })();

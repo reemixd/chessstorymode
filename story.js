@@ -79,7 +79,9 @@ const STORY = {
     'Magnus':     { color: '#8fb8ff', image: 'magnus.png',  voice: { pitch: 210, wave: 'sine' } },
     'Hikaru':     { color: '#ff9f6b', image: 'hikaru.png',  voice: { pitch: 290, wave: 'square' } },
     'Levy':       { color: '#8fd98a', image: 'levy.png', elo: 2900, voice: { pitch: 240, wave: 'triangle' } },
-    'Mittens':    { color: '#d9c2a0', image: 'mittens.png', voice: { pitch: 520, wave: 'sine' } },
+    'Evil Levy':  { color: '#8b1e2d', image: 'evil_levy.png', elo: 2900, voice: { pitch: 150, wave: 'sawtooth' } },
+    'Rey Enigma': { color: '#d8d8d8', image: 'reyenigma.png', elo: 3000, voice: { pitch: 110, wave: 'square' } },
+    'Mittens':    { color: '#d9c2a0', image: 'mittens.png', elo: 3200, voice: { pitch: 520, wave: 'sine' } },
     'Bobby':      { color: '#c9c9c9', image: 'bobby.png',   voice: { pitch: 130, wave: 'square' } },
     'Dark Lord':  { color: '#c77dff', image: 'darklord.png',  elo: 2800, voice: { pitch: 85,  wave: 'sawtooth' } },
   },
@@ -131,8 +133,16 @@ const STORY = {
         lines: { hello: '*Hikaru looks up from three games at once.*', join: '*Hikaru grins and pockets his mouse.*' },
         reactions: { lostPiece: ['*Hikaru winces and leans in.*'], tookPiece: ['*Hikaru drums on the table.*'], inCheck: ['*Hikaru is already calculating.*'] } },
       { id: 'levy', name: 'Levy', image: 'levy.png', evilImage: 'evil_levy.png', color: '#4f9a54',
+        abilityName: 'Blunder check', abilityText: 'circles your pieces that could be lost',
+        ask: ['Tap me and I will check what you are hanging.', 'Wait! Before you move, let me look.', 'Blunder check? Tap the button.'],
+        readyLine: '', usedLine: '',
+        reactions: { lostPiece: ['*Levy puts his head in his hands.*'], tookPiece: ['*Levy slaps the desk, delighted.*'], inCheck: ['*Levy points urgently at your king.*'] },
         lines: { hello: '*Levy looks up, a whiteboard marker already in hand.*', evil: '*Levy\'s eyes narrow. The room gets colder.*', leave: "I didn't want to coach you anyway." } },
       { id: 'mittens', name: 'Mittens', image: 'mittens.png', color: '#a98a5f', leaves: true,
+        abilityName: 'Hiss', abilityText: "makes the opponent's next move a poor one (every 6 moves)",
+        ask: ['Meow. Tap me and they will lose their nerve.', 'Shall I hiss at them?', 'Purr. You look like you need help.'],
+        readyLine: '', usedLine: 'Mittens is resting after that hiss.',
+        reactions: { lostPiece: ['*Mittens licks a paw, unbothered.*'], tookPiece: ['*Mittens purrs.*'], inCheck: ['*Mittens flattens her ears.*'] },
         lines: { hello: 'Meow. I have been expecting you.', leave: 'All is well.' } },
       // secret: fished out of the water after the Dark Lord
       { id: 'stockfish', secret: true, abilityName: 'Their move', abilityText: "shows the opponent's engine move", name: 'Stockfish',
@@ -162,6 +172,7 @@ const STORY = {
     knightF3: { type: 'piece', name: 'Extra Knight (f3)', piece: 'n', square: 'f3' },
     longshot: { type: 'power', name: 'Long Shot', desc: 'Every 4 turns, a rook, bishop or queen may move or capture through one piece.' },
     lockdown: { type: 'power', name: 'Surveillance', desc: 'Every 5 turns, pick an enemy piece. It cannot move for 2 turns.' },
+    rookspawn: { type: 'power', name: 'Rook Spawner', desc: 'Every 3 turns, conjure a rook in your corner (a1 as White, a8 as Black) if it is empty. Free action.' },
     projection: {
       type: 'ability', ability: 'projection', pieces: ['b'], name: 'Projection Bishop',
       desc: 'Plan up to 3 bishop hops. The bishop makes one after each of your next moves (2 moves a turn). If it lands on an attacked square it freezes there. 2-move cooldown.',
@@ -175,6 +186,7 @@ const STORY = {
     projection: { hops: 3, cooldown: 2, freezeAt: 'arrival' },
     longshot: { every: 4 },
     lockdown: { every: 5 },
+    rookspawn: { every: 3 },
     // Lucky promotion: every `every` turns. Odds are weights (these add to 95, so a Rook is 30 in 95).
     // Without the Projection Bishop unlocked, its share goes to the ordinary Bishop.
     gamble: { every: 5, odds: { r: 30, b: 25, proj: 5, n: 25, q: 10 } },
@@ -585,8 +597,8 @@ const STORY = {
       id: 'levy',
       boss: true,
       opponent: {
-        name: 'Levy',
-        puzzles: { every: 3 },                // a puzzle before every 3rd move of yours
+        name: 'Evil Levy',
+        puzzles: { every: 3, clockSpeed: 2 },                // a puzzle before every 3rd move of yours
         skill: 20, depth: 20, movetime: 4000,
         time: 300, increment: 3,
         quiet: true,
@@ -597,23 +609,89 @@ const STORY = {
         },
       },
       intro: [
-        'A whiteboard rolls out of the mist. Levy is behind it, holding a very thick stack of puzzles.',
-        { say: 'Great Sage', text: 'He will not let you move until you solve them, {name}. Each one gives up a rook.' },
+        'A whiteboard rolls out of the mist. Levy is behind it, eyes glowing, holding a very thick stack of puzzles.',
+        { say: 'Great Sage', text: 'Something is wrong with him. He will not let you move until you solve his puzzles, {name}. Each one gives up a rook.' },
       ],
-      win: ['Levy slowly erases the whiteboard and steps aside.'],
-      lose: ['Levy adds your position to his puzzle stack.'],
-      rematch: ['Levy shuffles the stack.'],
+      win: [
+        'The glow fades from his eyes. Levy blinks and looks around.',
+        { say: 'Levy', text: 'Idk what came over me there.' },
+        { say: 'Levy', text: 'Come and play me again some time. Properly, this time.' },
+      ],
+      lose: ['Evil Levy adds your position to his puzzle stack.'],
+      rematch: ['Evil Levy shuffles the stack.'],
+      redeemed: {
+        flag: 'levyGood', coach: 'levy',     // beat him a second time and he coaches you
+        opponent: {
+          name: 'Levy',
+          quips: {
+            playerCapture: ['Oh, that is a good one.'], opponentCapture: ['I will take that, thank you.'],
+            opponentCheck: ['Check! Careful now.'], playerCheck: ['A check! I like the energy.'],
+            idle: ['Take your time. Look for checks and captures.', 'This is a really instructive position.'],
+          },
+        },
+        rematch: [{ say: 'Levy', text: 'You came back! Same strength, much better mood. There will still be puzzles.' }],
+        win: [{ say: 'Levy', text: 'Brilliantly played. Fine, you have earned it: I will coach you if you like.' }],
+        lose: [{ say: 'Levy', text: 'Good game. Go over that one and try again.' }],
+      },
+    },
+
+    {
+      id: 'mittens',
+      boss: true,
+      coachReward: { needs: 'levy', coach: 'mittens', hint: 'Mittens stares past you, as if waiting to see a certain teacher by your side.' },
+      opponent: {
+        name: 'Mittens',
+        skill: 20, depth: 22, movetime: 5000,
+        time: 300, increment: 3,
+        quips: {
+          playerCapture: ['Meow. Keep it. I have others.'], opponentCapture: ['Mine now. Purr.'],
+          opponentCheck: ['Where will your little king go?'], playerCheck: ['Hiss.'],
+          idle: ['I am in no hurry. Are you?', 'Your pieces look so tired.', 'Purr.'],
+        },
+      },
+      intro: [
+        'A small cat sits on the far side of a board, perfectly still.',
+        { say: 'Mittens', text: 'You again, more or less. Sit. This will be slow and very gentle.' },
+        { say: 'Great Sage', text: 'Do not be fooled, {name}. That cat does not miss.' },
+      ],
+      win: ['Mittens knocks her own king off the table and watches it fall.'],
+      lose: [{ say: 'Mittens', text: 'All is well.' }],
+      rematch: [{ say: 'Mittens', text: 'Meow. Back so soon?' }],
+    },
+
+    {
+      id: 'reyenigma',
+      boss: true,
+      opponent: {
+        name: 'Rey Enigma',
+        skill: 20, depth: 23, movetime: 5500,
+        time: 180, increment: 2,
+        quiet: true,
+        quips: {
+          playerCapture: ['Rey Enigma tilts his head.'], opponentCapture: ['Rey Enigma removes your piece without a sound.'],
+          opponentCheck: ['Rey Enigma taps the clock twice.'], playerCheck: ['The checkered mask does not move.'],
+          idle: ['Rey Enigma folds his gloved hands.', 'Behind the mask, someone is calculating.'],
+        },
+      },
+      intro: [
+        'A figure in a black and white checkered suit and mask steps out of the dark and sets up the pieces.',
+        { say: 'Great Sage', text: 'Nobody knows who is under there, {name}. Only that he is very, very good.' },
+      ],
+      win: ['Rey Enigma bows, leaves the mask exactly where it is, and walks into the mist.'],
+      lose: ['Rey Enigma gives a polite nod. The mask stays on.'],
+      rematch: ['The checkered figure is already waiting.'],
     },
 
     {
       id: 'chatgpt',
+      grants: ['rookspawn'],
       boss: true,
       opponent: {
         name: 'ChatGPT',
         skill: 20, depth: 26, movetime: 7000, // as strong as this Stockfish gets
         time: 180, increment: 2,
         // never a weak move: every turn is full engine strength, except when it cheats
-        cheat: { illegal: 0.18, rooks: { square: 'a1', cooldown: 2 } },
+        cheat: { illegal: 0.18, rooks: { cooldown: 2 } },
         quips: {
           playerCapture: ['Great move! I have removed it from my memory.', 'You are absolutely right. I still have rooks.'],
           opponentCapture: ['Certainly! Here is me taking your piece.'],
@@ -624,7 +702,7 @@ const STORY = {
       intro: [
         'The water boils. A cheerful voice offers to help, and a chessboard assembles itself out of thin air.',
         { say: 'ChatGPT', text: 'Great question, {name}! I would be delighted to beat you.' },
-        { say: 'Great Sage', text: 'It does not care about the rules. Watch the a1 corner, and listen to your coach.' },
+        { say: 'Great Sage', text: 'It does not care about the rules. Watch its rook corner, and listen to your coach.' },
       ],
       win: [{ say: 'ChatGPT', text: 'You are absolutely right, and I apologise. That was checkmate.' }],
       lose: [{ say: 'ChatGPT', text: 'Happy to help! Is there anything else I can checkmate for you?' }],

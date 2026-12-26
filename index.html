@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chess Story Mode</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%99%9E%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <main class="layout">
@@ -72,6 +72,7 @@
     <aside class="right">
       <header class="log-head">
         <h1>Chess Story Mode</h1>
+        <button id="btn-menu" title="Menu" aria-label="Menu">&#9776;</button>
         <div class="tools">
           <button id="btn-save" title="Save / load your game">&#128190; Save</button>
           <button id="btn-settings" title="Settings">&#9881; Settings</button>
@@ -129,11 +130,11 @@
       <textarea id="save-text" rows="4" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
       <div class="row">
         <button id="save-copy" class="choice">Copy code</button>
-        <button id="save-download" class="choice secondary">Download file</button>
+        <button id="save-download" class="choice secondary">Download .csm</button>
       </div>
       <div class="row">
         <button id="save-load" class="choice">Load this code</button>
-        <label class="choice secondary filebtn">Load from file<input type="file" id="save-file" accept=".txt,.csm,text/plain" hidden></label>
+        <label class="choice secondary filebtn">Load from file<input type="file" id="save-file" hidden></label>
       </div>
       <p class="hint" id="save-msg" role="status"></p>
       <button id="save-close" class="plain">Close</button>
@@ -148,16 +149,18 @@
       <label class="slider">Voices (talking beeps) <input type="range" min="0" max="100" data-key="voice"><output></output></label>
       <label class="slider">Effects (moves, checkmate) <input type="range" min="0" max="100" data-key="sfx"><output></output></label>
       <label class="check"><input type="checkbox" data-key="ambient"> Ambient music now and then</label>
+      <p class="hint" id="build-info"></p>
       <button id="settings-close" class="choice">Done</button>
     </div>
   </div>
 
   <script>window.__csmErrors = []; window.addEventListener("error", function (e) { window.__csmErrors.push((e.filename || "").split("/").pop() + ":" + e.lineno + " " + e.message); });</script>
-    <script src="engine.js"></script>
-  <script src="ai.js"></script>
-  <script src="audio.js"></script>
-  <script src="story.js"></script>
-  <script src="main.js"></script>
+    <script src="engine.js?v=9"></script>
+  <script>if (location.protocol === 'file:') document.write('<script src="stockfish/offline.js"><\/script>');</script>
+  <script src="ai.js?v=9"></script>
+  <script src="audio.js?v=9"></script>
+  <script src="story.js?v=9"></script>
+  <script src="main.js?v=9"></script>
 <script>
   // If the game script crashed on load (usually an out-of-date story.js), say so instead of a dead Play button.
   if (!window.__csmReady) {

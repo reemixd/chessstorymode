@@ -664,3 +664,66 @@ body.in-club #log { padding-bottom: 12px; }
   body:has(.stage.has-coach) .log-head h1 { display: none; }
   body:has(.stage.has-coach) .log-head { justify-content: flex-end; padding-top: 6px; padding-bottom: 6px; }
 }
+
+/* ---------- menu button (phones only) ---------- */
+#btn-menu { display: none; }
+#puzzle-board .piece { pointer-events: none; }
+
+@media (max-width: 820px) {
+  /* one menu button in the corner of the text box instead of a header full of them */
+  .right .log-head { position: absolute; right: 8px; bottom: 8px; z-index: 8; padding: 0; border: 0; }
+  .right .log-head h1 { display: none; }
+  #btn-menu { display: block; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 20px; cursor: pointer; }
+  .log-head .tools { display: none; position: absolute; right: 0; bottom: 46px; flex-direction: column; gap: 6px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+  .log-head .tools.open { display: flex; }
+  .log-head .tools button { white-space: nowrap; text-align: left; padding: 10px 16px; font-size: 14px; }
+  #btn-skip { right: 56px; bottom: 8px; padding: 9px 9px; }
+
+  /* smaller controls */
+  .corner-btns { left: 8px; bottom: 8px; gap: 8px; }
+  .corner-btns button { padding: 8px 18px; font-size: 15px; border-radius: 10px; border-bottom-width: 3px; }
+  .bag { left: 8px; bottom: 58px; }
+  #log { margin-bottom: 54px; padding-left: 10px; padding-right: 10px; }
+  #board-view { padding: 4px; }
+  .player-bar { height: 36px; gap: 6px; }
+  .player-bar .avatar { width: 30px; height: 30px; font-size: 15px; }
+  .player-bar .clock { font-size: 15px; padding: 4px 6px; min-width: 56px; }
+  .bar-name { font-size: 13px; }
+  .bar-elo { font-size: 11px; }
+  .cap { min-height: 14px; }
+  .cap .piece.mini { width: 14px; height: 14px; }
+  .cap .piece.mini.glyph { font-size: 12px; }
+
+  /* bigger board */
+  .board-column { --board: min(calc(100vw - 8px), calc(100dvh - 240px)); }
+  .stage.twins .board-column { --board: min(calc(100vw - 8px), calc(100dvh - 320px)); }
+  .stage.has-coach .board-column { --board: min(calc(100vw - 8px), calc(100dvh - 285px)); }
+  .stage.has-coach.twins .board-column { --board: min(calc(100vw - 8px), calc(100dvh - 365px)); }
+  #coach-box { margin-top: 2px; padding: 3px 6px; gap: 8px; border-radius: 10px; }
+  .stage.has-coach #coach-box { width: calc(100vw - 8px); margin-left: calc((100% - (100vw - 8px)) / 2); }
+  #coach-face.avatar.coach { width: 34px; height: 34px; font-size: 16px; }
+  .coach-text { font-size: 11px; line-height: 1.2; gap: 0; }
+  #coach-use { padding: 7px 8px; font-size: 12px; }
+  .stage[data-mode="preview"] .board-column { --board: min(calc(100vw - 130px), 220px); }
+}
+
+/* ---------- customise board: a bigger board, big picture-only coaches ---------- */
+.stage[data-mode="preview"] .board-column { --board: min(calc(50vw - 56px), calc(100vh - 330px), 520px); }
+.stage[data-mode="preview"] .custom-panel { max-height: 250px; width: max(100%, 320px); }
+.custom-panel .coach-row { justify-content: center; gap: 10px; }
+.custom-panel .coach-tile { padding: 3px; border-width: 3px; border-radius: 16px; }
+.custom-panel .coach-tile .avatar { width: 72px; height: 72px; border-radius: 12px; font-size: 32px; }
+@media (max-width: 820px) {
+  .stage[data-mode="preview"] .board-column { --board: min(calc(100vw - 80px), calc(100dvh - 290px)); min-width: 200px; }
+  .stage[data-mode="preview"] .custom-panel { max-height: 180px; width: calc(100vw - 80px); margin-left: calc((100% - (100vw - 80px)) / 2); box-sizing: border-box; }
+  .custom-panel .coach-row { gap: 6px; }
+  .custom-panel .coach-tile .avatar { width: 58px; height: 58px; font-size: 26px; }
+}
+/* all the coaches on one line, as large as the panel allows */
+.custom-panel .coach-row { flex-wrap: nowrap; }
+.custom-panel .coach-tile { flex: 1 1 0; min-width: 0; max-width: 92px; }
+.custom-panel .coach-tile .avatar { width: 100%; height: auto; aspect-ratio: 1; }
+@media (max-width: 820px) {
+  .stage[data-mode="preview"] .custom-panel { width: calc(100vw - 16px); margin-left: calc((100% - (100vw - 16px)) / 2); padding: 8px; }
+  .custom-panel .coach-tile .avatar { width: 100%; height: auto; }
+}
